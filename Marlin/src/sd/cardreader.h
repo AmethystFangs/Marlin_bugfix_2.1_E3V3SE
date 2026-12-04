@@ -64,7 +64,6 @@ extern const char M23_STR[], M24_STR[];
   #define MEDIA_SUPPORT_BIN_FILES 1
 #endif
 
-extern bool reset_flag; // reset flag to avoid OCP overlaping
 typedef struct {
   bool saving:1,                // Receiving a G-code file or logging commands during a print
        logging:1,               // Log enqueued commands to the open file. See GCodeQueue::advance()
@@ -102,7 +101,7 @@ class CardReader {
 public:
   static card_flags_t flag;                         // Flags (above)
   static char filename[FILENAME_LENGTH],            // DOS 8.3 filename of the selected item
-              longFilename[LONG_FILENAME_LENGTH];   // Long name of the selected item
+              longFilename[LONG_FILENAME_BYTES];    // Long name of the selected item
 
   // Fast! binary file transfer
   #if ENABLED(BINARY_FILE_TRANSFER)
@@ -184,7 +183,7 @@ public:
   static bool isInserted() { return isFlashDriveInserted() || isSDCardInserted(); }
 
   // Mount and release physical media
-  static void mount();
+  static void mount(const bool alert=true);
   static void release();
 
   static bool isMounted() { return flag.mounted; }
@@ -212,7 +211,8 @@ public:
 
   #if ENABLED(ONE_CLICK_PRINT)
     static bool one_click_check();  // Check for the newest file and prompt to run it.
-    static void diveToNewestFile(MediaFile parent, uint32_t &compareDateTime, MediaFile &outdir, char * const outname);
+    static void diveToNewestFile(MediaFile parent, uint32_t &compareDateTime, MediaFile &outdir, char * const outname,
+                                  uint8_t depth, MediaFile * const outParents, uint8_t &outDepth);
     static bool selectNewestFile();
   #endif
 
@@ -282,14 +282,6 @@ public:
    */
   static const char* diveToFile(const bool update_cwd, MediaFile* &inDirPtr, const char * const path, const bool echo=false);
 
-
-  #if ENABLED(SDCARD_RATHERRECENTFIRST) && DISABLED(SDCARD_SORT_ALPHA)
-  #define SD_ORDER(N,C) ((C) - 1 - (N))
-#else
-  #define SD_ORDER(N,C) N
-#endif
-
-
   #if ENABLED(SDCARD_SORT_ALPHA)
     static void presort();
     static void selectFileByIndexSorted(const int16_t nr);
@@ -302,10 +294,13 @@ public:
     FORCE_INLINE static void selectFileByIndexSorted(const int16_t nr) {
       selectFileByIndex(TERN(SDCARD_RATHERRECENTFIRST, get_num_items() - 1 - nr, (nr)));
     }
-     FORCE_INLINE static void getfilename_sorted(const uint16_t nr) { selectFileByIndex(nr); }
   #endif
 
   static void ls(const uint8_t lsflags=0);
+
+  #if ENABLED(PANELDUE)
+    static bool nextVisibleItem(MediaFile &dir, char * const dosFilename, bool &isDir);
+  #endif
 
   #if ENABLED(POWER_LOSS_RECOVERY)
     static bool jobRecoverFileExists();
@@ -343,6 +338,12 @@ public:
 
 private:
   //
+  // Mount in steps without blocking. Call until it returns true.
+  //
+  static bool mount_async(const bool alert);
+  static void mount_finish(const bool driver_init, const bool alert);
+
+  //
   // Driver, volume, and temporary file
   //
   static DiskIODriver *driver;
@@ -377,7 +378,7 @@ private:
       #define SORTED_LONGNAME_MAXLEN (SDSORT_CACHE_VFATS) * (FILENAME_LENGTH)
       #define SORTED_LONGNAME_STORAGE (SORTED_LONGNAME_MAXLEN + 1)
     #else
-      #define SORTED_LONGNAME_MAXLEN LONG_FILENAME_LENGTH
+      #define SORTED_LONGNAME_MAXLEN LONG_FILENAME_BYTES
       #define SORTED_LONGNAME_STORAGE SORTED_LONGNAME_MAXLEN
     #endif
 
@@ -451,7 +452,7 @@ public:
   static constexpr bool isFileOpen()            { return false; }
 };
 
-#define LONG_FILENAME_LENGTH 0
+#define LONG_FILENAME_BYTES 0
 
 #endif // !HAS_MEDIA
 

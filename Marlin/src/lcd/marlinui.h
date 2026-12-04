@@ -43,8 +43,8 @@
   #include "../module/printcounter.h"
 #endif
 
-#if ENABLED(ADVANCED_PAUSE_FEATURE)
-  #include "../feature/pause.h"
+#if ENABLED(ADVANCED_PAUSE_FEATURE) && ANY(HAS_MARLINUI_MENU, EXTENSIBLE_UI, DWIN_CREALITY_LCD_JYERSUI, DWIN_CREALITY_LCD)
+  #include "../feature/pause.h" //  for types
 #endif
 
 #if ENABLED(DWIN_CREALITY_LCD)
@@ -55,6 +55,10 @@
 
 #if ALL(HAS_STATUS_MESSAGE, IS_DWIN_MARLINUI)
   #include "dwin/marlinui/marlinui_dwin.h" // for LCD_WIDTH
+#endif
+
+#if ENABLED(LCD_I2C_TYPE_MCP23017)
+  #include "HD44780/marlinui_HD44780.h" // Needed for LCD_HAS_STATUS_INDICATORS
 #endif
 
 typedef bool (*statusResetFunc_t)();
@@ -150,6 +154,23 @@ typedef bool (*statusResetFunc_t)();
   public:
     static screenFunc_t screen_ptr;
     static float menu_scale;
+    #if ALL(TFT_COLOR_UI, TOUCH_SCREEN)
+      // Distances for the Move screen buttons, replacing the "Move Xmm" submenu
+      static float step_sizes[8];       // (mm or °) Each distance, smallest first
+      static const char *step_labels[8]; // Distance as shown, e.g., "0.1" (inches in inch mode)
+      static uint8_t step_count;
+      static void add_step(const float d, const char * const label) {
+        if (step_count >= COUNT(step_sizes)) return;
+        // Insert in ascending order
+        uint8_t i = step_count++;
+        for (; i && step_sizes[i - 1] > d; --i) {
+          step_sizes[i] = step_sizes[i - 1];
+          step_labels[i] = step_labels[i - 1];
+        }
+        step_sizes[i] = d;
+        step_labels[i] = label;
+      }
+    #endif
     #if IS_KINEMATIC
       static float offset;
     #endif
@@ -259,7 +280,7 @@ public:
   }
 
   #if ENABLED(LCD_HAS_STATUS_INDICATORS)
-    static void update_indicators();
+    static void update_indicators(const bool forceUpdate=false);
   #endif
 
   #if ALL(HAS_MARLINUI_MENU, TOUCH_SCREEN_CALIBRATION)
@@ -409,7 +430,7 @@ public:
 
   #if HAS_STATUS_MESSAGE
 
-    static MString<MAX_MESSAGE_SIZE> status_message;
+    static MString<MAX_MESSAGE_BYTES> status_message;
     static uint8_t alert_level; // Higher levels block lower levels
 
     #if HAS_STATUS_MESSAGE_TIMEOUT
@@ -732,7 +753,9 @@ public:
 
     // Manual Movement
     static ManualMove manual_move;
-    static bool can_show_slider() { return !external_control && currentScreen != manual_move.screen_ptr; }
+    static bool can_show_slider() {
+      return ENABLED(TFT_COLOR_UI) || (!external_control && currentScreen != manual_move.screen_ptr);
+    }
 
     // Select Screen (modal NO/YES style dialog)
     static bool selection;
@@ -808,7 +831,7 @@ public:
     static bool use_click() { return false; }
   #endif
 
-  #if ENABLED(ADVANCED_PAUSE_FEATURE) && ANY(HAS_MARLINUI_MENU, EXTENSIBLE_UI, DWIN_CREALITY_LCD_JYERSUI)
+  #if ENABLED(ADVANCED_PAUSE_FEATURE) && ANY(HAS_MARLINUI_MENU, EXTENSIBLE_UI, DWIN_CREALITY_LCD_JYERSUI, DWIN_CREALITY_LCD)
     static void pause_show_message(const PauseMessage message, const PauseMode mode=PAUSE_MODE_SAME, const uint8_t extruder=motion.extruder);
   #else
     static void _pause_show_message() {}
@@ -978,9 +1001,9 @@ private:
  * @param maxlen The maximum size of the string (in pixels on GLCD)
  * @return the output width (in pixels on GLCD)
  */
-uint8_t expand_u8str_P(char * const outstr, PGM_P const ptpl, const int8_t ind, const char *cstr=nullptr, FSTR_P const fstr=nullptr, const uint8_t maxlen=MAX_MESSAGE_SIZE);
+uint8_t expand_u8str_P(char * const outstr, PGM_P const ptpl, const int8_t ind, const char *cstr=nullptr, FSTR_P const fstr=nullptr, const uint8_t maxlen=MAX_MESSAGE_BYTES);
 
-inline uint8_t expand_u8str(char * const outstr, FSTR_P const ftpl, const int8_t ind, const char *cstr=nullptr, FSTR_P const fstr=nullptr, const uint8_t maxlen=MAX_MESSAGE_SIZE) {
+inline uint8_t expand_u8str(char * const outstr, FSTR_P const ftpl, const int8_t ind, const char *cstr=nullptr, FSTR_P const fstr=nullptr, const uint8_t maxlen=MAX_MESSAGE_BYTES) {
   return expand_u8str_P(outstr, FTOP(ftpl), ind, cstr, fstr, maxlen);
 }
 

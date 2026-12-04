@@ -33,6 +33,15 @@
 
 #include "../../../libs/duration_t.h"
 
+#if ENABLED(DWIN_PRINT_DONE_SOUND)
+  namespace PrintDoneSound {
+    extern bool enabled;
+    void start();
+    void cancel();
+    void tick();
+  }
+#endif
+
 #if ANY(HAS_HOTEND, HAS_HEATED_BED, HAS_FAN) && PREHEAT_COUNT
   #define HAS_PREHEAT 1
   #if PREHEAT_COUNT < 2
@@ -84,11 +93,24 @@ enum processID : uint8_t {
   Leveling,
   Level,
   PrintProcess,
+  #if ENABLED(ADVANCED_PAUSE_FEATURE)
+    AdvancedPause,
+  #endif
   AxisMove,
   TemperatureID,
   MotionMenu,
   Info,
   Pstats,
+#if ENABLED(POWER_LOSS_RECOVERY)
+  PowerLossResume,
+#endif
+#if ENABLED(DWIN_PLR_MENU)
+  PowerLossSettings,
+  PowerLossValue,
+#endif
+#if ENABLED(BED_LEVEL_VISUALIZER)
+  BedLevelView,
+#endif
   Tune,
   #if HAS_PREHEAT
     PLAPreheat,
@@ -201,6 +223,7 @@ enum processID : uint8_t {
   ThumbHomeoffset,
   ThumbPrint_window,
 #endif
+  CalibrationError,
 };
 
 enum DC_language{
@@ -706,7 +729,7 @@ typedef struct
   float Move_X_scaled     = 0;
   float Move_Y_scaled     = 0;
   float Move_Z_scaled     = 0;
-  float InputShaping_scaled = 0;
+  int32_t InputShaping_scaled = 0; // Hundredths of Hz or damping ratio
   uint8_t Curve_index = 0;
   uint16_t Auto_PID_Temp  = 0;
   uint16_t Auto_PID_Value[3] = {0, 100, 260}; // 1: Hot bed temperature; 2 Nozzle temperature
@@ -780,6 +803,8 @@ typedef struct {
 
 extern HMI_value_t HMI_ValueStruct;
 extern HMI_Flag_t HMI_flag;
+#define hmiFlag HMI_flag // cardreader.cpp (upstream) refers to hmiFlag
+extern bool reset_flag; // Suppress one-click print after a reset / first-boot language pick
 extern bool end_flag; //Prevent repeated refresh of curve completion instructions
 // Show ICO
 void ICON_Print(bool show);
@@ -812,6 +837,10 @@ void Popup_Window_Leveling();
 void Goto_PrintProcess();
 void Goto_MainMenu();
 void Goto_FilePreview();
+
+#if ENABLED(POWER_LOSS_RECOVERY)
+  void DWIN_PowerLossResume();
+#endif
 
 // Variable control
 void HMI_Move_X();
@@ -880,9 +909,15 @@ void HMI_Step();            // Transmission ratio
 void HMI_Boot_Set(); //Boot settings
 
 void HMI_Init();
+void dwinInitScreen();
+#if ENABLED(DWIN_RENDER_THUMBNAIL)
+  void Goto_ThumbPrint(const bool reset_progress=true);
+#endif
 void DWIN_Update();
 void EachMomentUpdate();
-void Check_Filament_Update(void);
+#if !HAS_FILAMENT_SENSOR
+  void Check_Filament_Update(void);
+#endif
 void DWIN_HandleScreen();
 // void DWIN_StatusChanged(const char *text);
 void DWIN_Draw_Checkbox(uint16_t color, uint16_t bcolor, uint16_t x, uint16_t y, bool mode /* = false*/);
@@ -970,6 +1005,7 @@ void Draw_laguage_Cursor(uint8_t line);
 void In_out_feedtock(uint16_t _distance,uint16_t _feedRate,bool dir);
 void In_out_feedtock_level(uint16_t _distance,uint16_t _feedRate,bool dir);
 void Popup_window_boot(uint8_t type_popup); //Pop-up window type interface
+void DWIN_CalibrationFailed(const bool homing_failed=false);
 void CR_Touch_error_func();//CR_TOUCH错误
 // void Draw_Dots_On_Screen(xy_int8_t *mesh_Count,uint8_t Set_En,uint16_t Set_BG_Color);
 #if ENABLED(SHOW_GRID_VALUES)  //If the leveling value is displayed
