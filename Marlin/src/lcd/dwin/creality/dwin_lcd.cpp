@@ -90,6 +90,16 @@ inline void DWIN_Send(size_t &i) {
   LOOP_L_N(n, 4) { LCD_SERIAL.write(DWIN_BufTail[n]); delayMicroseconds(1); }
 }
 
+#if ENABLED(DWIN_PRINT_DONE_SOUND)
+  #if DISABLED(HAL_STM32)
+    #error "Completion sound sequencing requires a nonblocking UART drain adapter for this HAL."
+  #endif
+  bool DWIN_TransmitIdle() {
+    return LCD_SERIAL.availableForWrite() == SERIAL_TX_BUFFER_SIZE - 1
+        && __HAL_UART_GET_FLAG(LCD_SERIAL.getHandle(), UART_FLAG_TC);
+  }
+#endif
+
 /*--------------------------------------System variable function --------------------------------------*/
 
 // Handshake (1: Success, 0: Fail)
@@ -675,6 +685,74 @@ void DWIN_ICON_SHOW_SRAM(uint16_t x,uint16_t y,uint16_t addr)
 
 
 // ----
+// Informational Orca metadata: the existing field contains at most 15 bytes.
+// Keep the integer significand exact, then divide once for ordinary lengths.
+// This preserves atof -> float -> metres -> dtostrf rounding without strtod.
+static float filament_metadata_mm(const char *p) {
+  const char * const end = p + 15;
+  while (p < end && (*p == ' ' || (*p >= '\t' && *p <= '\r'))) ++p;
+  const bool negative = p < end && *p == '-';
+  if (p < end && (*p == '-' || *p == '+')) ++p;
+  const bool hexadecimal = end - p >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X');
+  if (hexadecimal) p += 2;
+  uint64_t significand = 0;
+  int16_t exponent = 0;
+  bool have_digit = false, fractional = false;
+  while (p < end) {
+    uint8_t digit = 255;
+    if (*p >= '0' && *p <= '9') digit = *p - '0';
+    else if (hexadecimal && *p >= 'a' && *p <= 'f') digit = *p - 'a' + 10;
+    else if (hexadecimal && *p >= 'A' && *p <= 'F') digit = *p - 'A' + 10;
+    if (digit != 255) {
+      significand = significand * (hexadecimal ? 16U : 10U) + digit;
+      ++p;
+      have_digit = true;
+      if (fractional) exponent -= hexadecimal ? 4 : 1;
+    }
+    else if (*p == '.' && !fractional) {
+      fractional = true;
+      ++p;
+    }
+    else break;
+  }
+  if (!have_digit || !significand) return 0;
+  if (p < end && (hexadecimal ? (*p == 'p' || *p == 'P') : (*p == 'e' || *p == 'E'))) {
+    ++p;
+    const bool exp_negative = p < end && *p == '-';
+    if (p < end && (*p == '-' || *p == '+')) ++p;
+    int16_t explicit_exponent = 0;
+    while (p < end && *p >= '0' && *p <= '9') {
+      if (explicit_exponent < 100) explicit_exponent = explicit_exponent * 10 + (*p - '0');
+      ++p;
+    }
+    exponent += exp_negative ? -explicit_exponent : explicit_exponent;
+  }
+  // Beyond these bounds the input either exceeds the formatter's safe domain
+  // or is too small to survive the existing float mm-to-m conversion.
+  double value = double(significand);
+  if (hexadecimal) {
+    if (exponent > 40 || exponent < -210) return 0;
+    while (exponent > 0) { value *= 2.0; --exponent; }
+    while (exponent < 0) { value *= 0.5; ++exponent; }
+  }
+  else if (exponent > 12 || exponent < -64) return 0;
+  if (exponent > 0) {
+    uint64_t scale = 1;
+    while (exponent > 0) { scale *= 10U; --exponent; }
+    value *= double(scale);
+  }
+  while (exponent < 0) {
+    uint64_t scale = 1;
+    for (uint8_t i = 0; i < 18 && exponent < 0; ++i, ++exponent) scale *= 10U;
+    value /= double(scale);
+  }
+  // Avoid nonfinite conversion, signed formatter overflow and tmp[16] overflow.
+  if (value > double(3000000000000ULL)) return 0;
+  const float mm = float(value);
+  if (mm * 0.001f >= 2147483648.0f) return 0;
+  return negative ? -mm : mm;
+}
+
 #define ORCA_FOOTER_WINDOW    32768UL     //Bytes from the end that we are going to scan
 
 // Remove trailing spaces/newlines
@@ -723,6 +801,19 @@ model_information_t model_information;
 //   "Layer height"
 // };
 
+#if ENABLED(DWIN_RENDER_THUMBNAIL)
+  static uint16_t metadata_total_layers(const char *line) {
+    if (strncmp(line, "total layer number", 18)
+        && strncmp(line, "total layers count", 18)
+        && strncmp(line, "LAYER_COUNT", 11)) return 0;
+    const char *value = strchr(line, '=');
+    if (!value) value = strchr(line, ':');
+    if (!value) return 0;
+    const long layers = atol(value + 1);
+    return layers > 0 && layers <= 65535L ? uint16_t(layers) : 0;
+  }
+#endif
+
 uint8_t read_gcode_model_information(const char* fileName) {
   char string_buf[_GCODE_METADATA_STRING_LENGTH_MAX + 1];
   char byte;
@@ -757,27 +848,30 @@ uint8_t read_gcode_model_information(const char* fileName) {
   bool have_cura_time     = false;
   bool have_cura_filament = false;
   bool have_cura_height   = false;
+  bool have_layers        = false;
 
   // ---------------------------------------------------------------------------
   // PASS 1: first MAX_HEADER_LINES
   //   -Search for Cura-type header (TIME, Filament used, Layer height)
   //   -Detect if it is OrcaSlicer
   // ---------------------------------------------------------------------------
-  while (!card.eof() && line_idx++ < _GCODE_METADATA_STRING_LENGTH_MAX) {
+  while (!card.eof() && line_idx < _GCODE_METADATA_STRING_LENGTH_MAX) {
 
     // Read a full line
     uint16_t i = 0;
-    while (!card.eof() && i < _GCODE_METADATA_STRING_LENGTH_MAX) {
+    while (!card.eof()) {
       int16_t c = card.get();
       if (c < 0) break;
       byte = (char)c;
       if (byte == '\r' || byte == '\n') break;
-      string_buf[i++] = byte;
+      if (i < _GCODE_METADATA_STRING_LENGTH_MAX)
+        string_buf[i++] = byte;
     }
     string_buf[i] = '\0';
 
     if (i == 0)
       continue;
+    ++line_idx; // Ignore the empty LF half of CRLF and count complete nonempty lines.
 
     #if ENABLED(USER_LOGIC_DEUBG)
       SERIAL_ECHOLNPAIR("Header line: ", string_buf);
@@ -798,6 +892,16 @@ uint8_t read_gcode_model_information(const char* fileName) {
 
     if (!*char_pos)
       continue;
+
+    #if ENABLED(DWIN_RENDER_THUMBNAIL)
+      if (!have_layers) {
+        const uint16_t layers = metadata_total_layers(char_pos);
+        if (layers) {
+          ui.set_total_layers(layers);
+          have_layers = true;
+        }
+      }
+    #endif
 
     // ---Curate style ---
     // ;TIMES:441
@@ -838,7 +942,8 @@ uint8_t read_gcode_model_information(const char* fileName) {
       have_cura_height = true;
     }
 
-    if (have_cura_time && have_cura_filament && have_cura_height) {
+    if (have_cura_time && have_cura_filament && have_cura_height
+        && TERN1(DWIN_RENDER_THUMBNAIL, have_layers)) {
       // Card.closefile();
       ui.set_remaining_time(ui.get_total_time());
       // SERIAL_ECHOLN("Cura-type header detected and parsed successfully.");
@@ -851,9 +956,10 @@ uint8_t read_gcode_model_information(const char* fileName) {
   }
 
   // If it is not Orca and we did not find a Cura-type header, exit
+  const bool have_cura_metadata = have_cura_time && have_cura_filament && have_cura_height;
   if (!is_orca) {
-    // Card.closefile();
-    return METADATA_PARSE_ERROR;
+    if (have_cura_metadata) ui.set_remaining_time(ui.get_total_time());
+    return have_cura_metadata ? METADATA_PARSE_OK : METADATA_PARSE_ERROR;
   }
 
   // ---------------------------------------------------------------------------
@@ -878,7 +984,6 @@ uint8_t read_gcode_model_information(const char* fileName) {
   }
 
   bool have_filament_mm   = false;
-  bool have_layers        = false;
   bool have_time          = false;
   bool have_layer_height  = false;
 
@@ -889,12 +994,13 @@ uint8_t read_gcode_model_information(const char* fileName) {
 
   while (!card.eof()) {
     uint16_t i = 0;
-    while (!card.eof() && i < _GCODE_METADATA_STRING_LENGTH_MAX) {
+    while (!card.eof()) {
       int16_t c = card.get();
       if (c < 0) break;
       byte = (char)c;
       if (byte == '\r' || byte == '\n') break;
-      string_buf[i++] = byte;
+      if (i < _GCODE_METADATA_STRING_LENGTH_MAX)
+        string_buf[i++] = byte;
     }
     string_buf[i] = '\0';
 
@@ -977,7 +1083,7 @@ uint8_t read_gcode_model_information(const char* fileName) {
 
   // Filament: mm -> m (2 decimals, "Xm")
   if (have_filament_mm) {
-    const float mm     = atof(filament_mm_str);
+    const float mm     = filament_metadata_mm(filament_mm_str);
     const float meters = mm * 0.001f;
     char tmp[16];
     dtostrf(meters, 0, 2, tmp);       // e.g.: "0.cz"
@@ -1004,7 +1110,7 @@ uint8_t read_gcode_model_information(const char* fileName) {
   //   model_information.total_layers = orca_layers;
 
   // Consider it OK if we get at least some useful info
-  if (have_time && have_filament_mm && have_layer_height){
+  if (have_cura_metadata || (have_time && have_filament_mm && have_layer_height)){
       ui.set_remaining_time(ui.get_total_time());
       // SERIAL_ECHOLN("Orca-type header detected and parsed successfully.");
       // SERIAL_ECHOLNPAIR("Total time: ", ui.get_total_time());

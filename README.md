@@ -1,244 +1,299 @@
-# Marlin for the Creality Ender-3 V3 SE
+# Marlin for the Creality Ender-3 V3 SE — Standalone SD (C13)
 
 <!-- marlin-installation-guide -->
 > [!TIP]
-> **New to Marlin?** Set up your Ender-3 V3 SE, choose your firmware, and explore its features with our step-by-step guide.
+> **Looking for firmware, installation instructions or help setting up your Ender-3 V3 SE?**
 >
-> [**Get started →**](https://navaismo.github.io/Marlin_bugfix_2.1_E3V3SE/) · English · Español · Русский
+> Visit the project's user guide for firmware selection, installation, calibration and everyday printing.
+>
+> [**Open the user guide →**](https://navaismo.github.io/Marlin_bugfix_2.1_E3V3SE/) · English · Español · Русский
 <!-- /marlin-installation-guide -->
 
-An upstream-first Marlin 2.1.x bugfix fork for the **Creality Ender-3 V3 SE**.
+A community-driven, upstream-first **Marlin 2.1.x** firmware fork for the **Creality Ender-3 V3 SE**. It brings native Creality LCD controls, extended calibration, SD and OctoPrint integration, and customizable motion features together while keeping Marlin's core architecture close to upstream.
 
-The goal of this repository is simple: **pull upstream Marlin at any time without regressions**. All fork-specific behavior is isolated behind a small, auditable boundary, and the machine configuration is generated from pristine upstream files plus a reviewed profile.
+**Standalone SD (C13).** Standalone SD printing with on-printer file selection, thumbnails and metadata. Hardware: C13, STM32F103RE-class compilation target. Build environment: `STM32F103RET6_creality`; configuration profile: `c13_sd`.
 
-> Status: the four supported variants (C13 and C14, each with SD card and OctoPrint) live in their own branches. The C13 profiles are verified on hardware; the C14 profiles build for STM32F401RE and are awaiting printer validation.
+This README is for advanced users who want to understand, customize or build the firmware. Start with the [user guide](https://navaismo.github.io/Marlin_bugfix_2.1_E3V3SE/) for installation and everyday printing, and the [Wiki](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/wiki) for extended procedures and references.
 
-## Table of Contents
+## Contents
 
-- [Why this architecture](#why-this-architecture)
-- [Branches](#branches)
-- [Project structure](#project-structure)
-- [Configuration profiles](#configuration-profiles)
-- [Enabling and disabling features by hand](#enabling-and-disabling-features-by-hand)
-- [Input shaping with FT_Motion (`M493`)](#input-shaping-with-ft_motion-m493)
-- [Linear Advance: legacy vs FT_Motion](#linear-advance-legacy-vs-ft_motion)
-- [Guardrails](#guardrails)
-- [Merging upstream](#merging-upstream)
-- [Host (OctoPrint) integration](#host-octoprint-integration)
-- [Building](#building)
-  - [Building with GitHub Actions](#building-with-github-actions)
-- [Memory budget](#memory-budget)
-- [Further documentation](#further-documentation)
-- [Marlin upstream README](#marlin-3d-printer-firmware)
+- [Firmware highlights](#firmware-highlights)
+- [Introducing AURA](#introducing-aura)
+- [Supported hardware and firmware variants](#supported-hardware-and-firmware-variants)
+- [Build profiles and firmware distribution](#build-profiles-and-firmware-distribution)
+- [Optional features and measured memory footprint](#optional-features-and-measured-memory-footprint)
+- [Memory recommendations and configuration trade-offs](#memory-recommendations-and-configuration-trade-offs)
+- [Advanced configuration and G-code](#advanced-configuration-and-g-code)
+- [Repository architecture and upstream integration](#repository-architecture-and-upstream-integration)
+- [Building and customization](#building-and-customization)
+- [Validation and known limitations](#validation-and-known-limitations)
+- [Documentation and community](#documentation-and-community)
+- [Credits, license and upstream attribution](#credits-license-and-upstream-attribution)
+- [Original upstream README](#marlin-3d-printer-firmware)
 
-## Why this architecture
+## Firmware highlights
 
-Previous versions of this fork edited upstream files directly (the DWIN UI, headers, `Configuration*.h`). Every upstream merge then produced conflicts and silent regressions. The current design follows three rules:
+Project-wide highlights; the [branch details](#this-firmware-variant) identify which capabilities are available here.
 
-1. **Upstream owns the core.** Files outside the fork-owned paths stay as close to upstream as possible. Where a hook is unavoidable, it is a few lines that call into fork code.
-2. **Fork code lives in fork-owned paths.** Custom features are implemented in `Marlin/src/e3v3se/` and `Marlin/src/lcd/dwin/creality/` and are compiled through the PlatformIO source filter.
-3. **Configuration is derived, not hand-merged.** `Configuration.h` and `Configuration_adv.h` equal pristine upstream plus a profile (define overrides and small residual patches).
+- **Native LCD integration:** encoder navigation, Tune controls, progress, temperature fields, pause/M600 prompts and configurable preheat presets.
+- **Calibration tools:** Automatic Z Offset using the load-cell/CRTouch path, optional Bed Level Visualizer with a filled heatmap, mesh assessment and QR help, plus optional skew and Z-home menus.
+- **A choice of print sources:** standalone SD, combined SD/host, or lighter Pure OctoPrint firmware with host-side thumbnail processing.
+- **Thumbnails and print information:** model previews, layers, elapsed time and remaining-time fields, with native printing controls.
+- **Motion customization:** Marlin Fixed-Time Motion, Input Shaping, Pressure Advance, optional resonance testing and Pinput host integration.
+- **AURA extrusion:** centered triangular PA smoothing and a dedicated extruder execution path for supported C13 variants.
+- **Selectable features:** build presets, measured memory costs, optional preheat alerts, completion sound and enhanced SD power-loss recovery.
 
-### How the pieces fit together
+<p align="center">
+  <img src="docs/assets/lcd/main-print.png" width="80" alt="Native Print icon">
+  <img src="docs/assets/lcd/main-prepare.png" width="80" alt="Native Prepare icon">
+  <img src="docs/assets/lcd/main-control.png" width="80" alt="Native Control icon">
+  <img src="docs/assets/lcd/main-leveling.png" width="80" alt="Native Leveling icon">
+</p>
+
+Standard LCD menu resources from the [TJC project](https://github.com/eduard-sukharev/TJC-firmware-reverse-engineering). Print opens the on-printer SD browser in this variant. These are artwork references, not running-screen captures. [Artwork credits and provenance](docs/assets/README.md).
+
+<p align="center">
+  <img src="docs/assets/aura/AURA.svg" width="480" alt="AURA — Adaptive Unified Rate Advance — Project R89">
+</p>
+
+## Introducing AURA
+
+### Adaptive Unified Rate Advance
+
+> **AURA in this branch:** Optional; **OFF by default**.
+
+Born from Project R89, AURA introduces an alternative extrusion architecture for Marlin Fixed-Time Motion, combining Pressure Advance, centered triangular smoothing and dedicated extruder execution.
+
+By retaining Marlin's trajectory generation and Input Shaping infrastructure while introducing its own extrusion processing and execution path, AURA is designed to improve extrusion reliability and provide predictable pressure compensation.
+
+**Key capabilities**
+
+- Pressure Advance with centered triangular smoothing.
+- Dedicated extruder STEP/DIR execution.
+- Native integration with Marlin Fixed-Time Motion.
+- Compatibility with Input Shaping.
+- Configurable Pressure Advance and smoothing window.
+- Support for filament changes, purge and resume operations.
+- Optional diagnostic instrumentation.
+
+Pressure Advance adjusts extrusion demand as the extrusion rate changes. Centered triangular smoothing blends neighboring compensated trajectory samples, weighting samples near the center more heavily to soften abrupt changes. Printing pressure lead applies to forward extrusion with XY motion; E-only purges and retractions receive no such lead. The dedicated E executor follows the coordinated motion plan, keeping extrusion synchronized with XYZ.
+
+Use `M900 K…` for PA, `M9002` for status and `M9002 S1 T…` for a 0.002–0.080 s smoothing window. The window is not saved by M500; supported K settings follow normal persistence rules.
+
+AURA is available as an optional feature for supported C13 firmware variants.
+
+Its architecture, mathematical foundations, development history and validation methodology are covered in [AURA — Rethinking Extrusion on the Ender-3 V3 SE](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/wiki/AURA-Rethinking-Extrusion-on-the-Ender-3-V3-SE).
 
 ```mermaid
-flowchart TB
-    subgraph UP["Upstream Marlin (bugfix-2.1.x) - merged as-is"]
-        UCFG["Configuration.h / Configuration_adv.h<br/>(pristine)"]
-        UCORE["Core: gcode, planner, stepper,<br/>temperature, pause, settings"]
-        UHAL["HAL / pins / sanity checks"]
-    end
-
-    subgraph PROF["Config profile (buildroot/share/e3v3se/profiles)"]
-        OVR["overrides.txt<br/>define states"]
-        RES["residual.*.patch<br/>fork-only options"]
-    end
-
-    subgraph FORK["Fork-owned code"]
-        E3["Marlin/src/e3v3se/<br/>AutoOffset, ThumbRender, OctoHost"]
-        DWIN["Marlin/src/lcd/dwin/creality/<br/>DWIN UI for the V3 SE"]
-    end
-
-    subgraph GUARD["Guardrails (check_profile.py)"]
-        GB["boundary: upstream-file edits must not grow"]
-        GC["config: files = upstream + profile"]
-        GS["build: RAM / flash baseline"]
-    end
-
-    UCFG --> APPLY(["config_profile.py apply / derive"])
-    OVR --> APPLY
-    RES --> APPLY
-    APPLY --> CFG["Machine Configuration*.h"]
-
-    CFG --> BUILD(["PlatformIO build<br/>source filter in platformio.ini"])
-    UCORE -- "few-line hooks" --> E3
-    UCORE -- "hooks" --> DWIN
-    UCORE --> BUILD
-    UHAL --> BUILD
-    E3 --> BUILD
-    DWIN --> BUILD
-    BUILD --> FW["Firmware (C13 SD / C13 OctoPrint)"]
-
-    GB -. checks .-> UCORE
-    GC -. checks .-> CFG
-    GS -. checks .-> FW
+flowchart LR
+    P["Marlin planner"] --> FT["Fixed-Time Motion trajectory"]
+    FT --> IS["XYZ Input Shaping"]
+    FT --> A["AURA extrusion processing<br>PA + centered triangular smoothing"]
+    IS --> C["Coordinated stepping plan"]
+    A --> C
+    C --> XYZ["XYZ execution"]
+    C --> E["Dedicated AURA E executor"]
 ```
 
-Upstream code flows in untouched, the machine configuration is generated from it, and all fork behavior enters through a small number of hooks into fork-owned folders. The guardrails verify each of those three boundaries on every change.
+Conceptual architecture, not a measured waveform. [C13 Pure, EVA-01 and standalone SD](#supported-hardware-and-firmware-variants) are the initial AURA targets. AURA is opt-in and disabled by default in the source/build configuration.
 
-## Branches
+## Supported hardware and firmware variants
 
-| Branch | Hardware | Purpose |
-| --- | --- | --- |
-| `c13_pure_octoprint` | C13 (STM32F103RE), host only | **Editor's Choice for OctoPrint.** M9001 v2, host image processing, native menus; SD printing excluded. Pair with plugin `main_cleanup`. |
-| `c14_pure_octoprint` | C14 (STM32F401RE), host only | **Editor's Choice for OctoPrint.** Same protocol/UI as C13 pure, with the C14 pin map and bootloader layout. Pair with plugin `main_cleanup`. |
-| `c13_sd` | C13 (STM32F103RE), SD card | SD-first standard firmware; default branch. |
-| `c14_sd` | C14 (STM32F401RE), SD card | SD-first standard firmware with the C14 pin map. |
-| `c13_octoprint` | C13 (STM32F103RE), SD + host | Standard firmware with the legacy M9001 thumbnail protocol. |
-| `c14_octoprint` | C14 (STM32F401RE), SD + host | Standard firmware with the C14 pin map and legacy M9001 thumbnail protocol. |
-| `legacy/*` | C13/C14 | Historical branches retained for reference. |
+<a id="branches"></a>
+<a id="supported-hardware-and-branches"></a>
 
-`c13_sd` is the default branch. The `legacy/` branches are frozen and no longer receive upstream merges.
+### This firmware variant
 
-Each branch carries its own copy of the documentation, so notes follow the code they describe. See the [2026-11-15 port and memory report](docs/releases/2026-11-15.md).
-
-## Project structure
-
-```
-Marlin/
-  Configuration.h, Configuration_adv.h   Derived from upstream + active profile
-  src/
-    e3v3se/                              Fork-owned features (isolated from upstream)
-      AutoOffset.*, G212.cpp, M8015.cpp    Automatic Z-offset (load cell / CRTouch)
-      ThumbRender.cpp                      G-code thumbnail renderer for the DWIN display
-      OctoHost.*                           OctoPrint plugin layer (c13_octoprint)
-    lcd/dwin/creality/                   Fork-owned DWIN UI for the V3 SE
-    ...                                  Everything else follows upstream Marlin
-buildroot/share/e3v3se/
-  config_profile.py                      Derive / apply / check / stale for profiles
-  check_profile.py                       Guardrails (boundary, config, build)
-  baseline.json                          Reviewed upstream-boundary and size baseline
-  active_profile                         Default profile name for the tools
-  profiles/<name>/
-    overrides.txt                        Define states (enabled / disabled / value)
-    residual.*.patch                     Fork-only options and blocks
-```
-
-Fork-only functionality currently includes: DWIN thumbnail rendering, one-click printing, X/Delta automatic Z-offset routines, FT_Motion with input shaping, the HX711 load-cell path, CRTouch helpers, the compact 6x6 leveling grid, LCD dimmer and brightness controls, and filament runout handling.
-
-## Configuration profiles
-
-A profile is the difference between upstream's configuration files and the machine configuration:
-
-- `overrides.txt` lists define states (for example `Configuration_adv.h E FT_MOTION`).
-- `residual.*.patch` carries options and blocks that do not exist upstream.
-
-```sh
-# Regenerate the profile after editing Configuration*.h by hand
-python3 buildroot/share/e3v3se/config_profile.py --profile c13_sd derive
-
-# Verify the files equal upstream + profile
-python3 buildroot/share/e3v3se/config_profile.py --profile c13_sd check
-
-# Rebuild the files from upstream + profile (after taking upstream's versions)
-python3 buildroot/share/e3v3se/config_profile.py --profile c13_sd apply
-
-# List upstream options that the profile disables (review after a merge)
-python3 buildroot/share/e3v3se/config_profile.py --profile c13_sd stale
-```
-
-Without `--profile`, the tools use the name stored in `buildroot/share/e3v3se/active_profile`.
-
-This branch uses the `c13_sd` profile. The `c13_octoprint` branch adds `OCTOPRINT_PLUGIN` and `MEATPACK_ON_SERIAL_PORT_1`, and turns `ONE_CLICK_PRINT` off.
-
-## Enabling and disabling features by hand
-
-Features are plain Marlin defines. To toggle one, edit `Marlin/Configuration.h` or `Marlin/Configuration_adv.h`, then record the change in the profile so it survives the next upstream merge.
-
-1. **Edit the define.** Comment it out (`//#define FEATURE`) to disable it, or remove the `//` to enable it. Options that carry a value keep it on the same line.
-2. **Regenerate the profile** for the branch you are on:
-   ```sh
-   python3 buildroot/share/e3v3se/config_profile.py --profile c13_sd derive
-   python3 buildroot/share/e3v3se/config_profile.py --profile c13_sd check
-   ```
-3. **Build and check size**, then commit and run the guardrails:
-   ```sh
-   pio run -e STM32F103RET6_creality
-   python3 buildroot/share/e3v3se/check_profile.py build
-   ```
-4. If flash or RAM grew on purpose, update the baseline with `check_profile.py build --update` after reviewing the change.
-
-Skipping step 2 is the usual cause of a failing `config` guardrail, because the profile no longer matches the files.
-
-Some options depend on others. For example, `ONE_CLICK_PRINT` requires `NO_SD_AUTOSTART` (set automatically inside its own block) and is incompatible with `BROWSE_MEDIA_ON_INSERT`; the build stops with a sanity-check message if a dependency is missing.
-
-### Common switches
-
-| Feature | Define | File |
-| --- | --- | --- |
-| Auto Z-offset, delta (4 points) | `D_ROUTINE_AUTO_OFFSET` | `Configuration.h` |
-| Auto Z-offset, X (5 points) | `X_ROUTINE_AUTO_OFFSET` | `Configuration.h` |
-| Brightness and dimmer menu | `DWIN_DIMM_MENU` | `Configuration.h` |
-| Custom extrude menu | `DWIN_CUSTOM_EXTRUDE` | `Configuration.h` |
-| Extra preheat labels | `EXTRA_PREHEAT_LABELS` | `Configuration.h` |
-| Filament runout sensor | `FILAMENT_RUNOUT_SENSOR` | `Configuration.h` |
-| Filled 3D bed mesh viewer | `BED_LEVEL_VISUALIZER` | `Configuration_adv.h` |
-| FT_Motion and input shaping | `FT_MOTION` | `Configuration_adv.h` |
-| Ignore bed MINTEMP (off by default) | `E3V3SE_IGNORE_BED_MINTEMP` | `Configuration.h` |
-| Input shaping menu (legacy X/Y) | `DWIN_INPUT_SHAPING_MENU` | `Configuration_adv.h` |
-| Linear Advance | `LIN_ADVANCE` | `Configuration_adv.h` |
-| MeatPack on serial port 1 | `MEATPACK_ON_SERIAL_PORT_1` | `Configuration_adv.h` (on in `c13_octoprint`) |
-| OctoPrint plugin layer | `OCTOPRINT_PLUGIN` | `Configuration.h` (`c13_octoprint` only) |
-| One-click print | `ONE_CLICK_PRINT` | `Configuration_adv.h` |
-| Power-loss recovery and LCD menu (off by default) | `POWER_LOSS_RECOVERY`, `DWIN_PLR_MENU` | `Configuration_adv.h` |
-| Print completion sound / LCD switch | `DWIN_PRINT_DONE_SOUND` | `Configuration_adv.h` (build default off on SD; LCD switch default off everywhere) |
-| Preheat completion alert | `PREHEAT_ALERT` | `Configuration.h` |
-| Thumbnail rendering | `DWIN_RENDER_THUMBNAIL` | `Configuration.h` |
-| Z height after homing menu | `DWIN_ZHOME_MENU` | `Configuration.h` |
-
-The table lists switches, not a statement of the current state; check the define in the file to see whether it is on in your branch. Some menu options depend on a base feature (for example the input shaping menu needs the legacy shapers with `FT_MOTION` disabled).
-
-**C13 fan PWM:** the board pin header enables `FAN_SOFT_PWM` for the part-cooling fan, matching the stock firmware. `SOFT_PWM_SCALE` stays at 0, preserving the heater PWM frequency. Its effect on the fan noise reported in issue #44 still needs hardware confirmation.
-
-`POWER_LOSS_RECOVERY` with `DWIN_PLR_MENU` adds **Control → Power-loss recovery**, a submenu for enabling SD recovery, heating the bed/nozzle while awaiting confirmation, bed temperature boost, automatic-resume temperature (0 = off), Z clearance, purge length and checkpoint Z interval. Use **Store settings** in the submenu or `M500` to persist all options; `M501` reloads them and `M502` restores defaults. `Configuration_adv.h` supplies the initial defaults. Recovery takes priority over One Click Print at startup. See the [recovery behavior and validation guide](docs/power-loss-recovery.md).
-
-**Enhanced PLR is disabled by default in all four branches to save flash and RAM.** Enable both `POWER_LOSS_RECOVERY` and `DWIN_PLR_MENU` in `Configuration_adv.h`, or select **POWER_LOSS_RECOVERY + DWIN_PLR_MENU** in the GitHub Actions build dialog. This single workflow option is off by default and enables/disables recovery and the advanced LCD submenu together. The LCD switch and `M413` only control recovery when it was included at build time; they cannot enable a feature compiled out of the firmware. Recovery handles files printed from the printer's SD card, including on the OctoPrint branches; streamed host jobs are not recoverable with PLR.
-
-`PREHEAT_ALERT` sounds three short beeps when the nozzle and bed reach the targets selected from the LCD's **Prepare → Preheat** menu (PLA/TPU, plus PETG/ABS with `EXTRA_PREHEAT_LABELS`). It is off by default and can be enabled in the GitHub Actions build dialog. Editing or saving presets does not arm the alert; cooling down, changing heater targets, or starting a print cancels it. The beeps run without blocking the LCD or temperature management.
-
-**Print completion sound:** compile `DWIN_PRINT_DONE_SOUND` to include **Prepare → Display Settings → Print done sound**. The GitHub Actions checkbox is **off by default on `c13_sd` and `c14_sd`**, and on by default on the OctoPrint branches. The LCD switch itself always starts **off**; enable it and use **Store** or `M500` to persist it. `M502` disables it. The fixed-pitch buzzer plays short-short-long (80/80/240 ms with 80 ms gaps), without a sample buffer, heap allocation or blocking delays. It handles SD completion even in a native menu, and host completion through `M9000 F1`. Knob clicks remain independent. Both settings share the existing EEPROM byte; the layout/version is unchanged. With the build flag off, the completion menu and playback state are excluded.
-
-`BED_LEVEL_VISUALIZER` adds **Leveling → Bed Level Map** to the Creality DWIN LCD. It displays the current bilinear bed mesh as a filled isometric surface with interpolated colors: blue below zero, green at zero, and red above zero. A mesh of 6×6 measured points forms 5×5 surface cells; all 36 measurements are used. The map title is centered in yellow in the header. The legend shows the color scale in millimeters; the header shows minimum, maximum, total height range, population standard deviation and the original bed-level assessment from `v1.0.9.8_1f`. Statistics use three decimal places and integer-based formatting, so they remain visible without floating-point printf support. The view omits the mesh-size banner and fixed origin label. Reference axes X, Y and Z are drawn behind the heatmap using the same projection, with their labels outside the colored surface. Vertical displacement is exaggerated automatically so the shape is visible. Single-pixel scan bands overlap at their far edge to avoid gaps on panels with exclusive rectangle endpoints. The QR links to the original bed-leveling help at `https://bit.ly/navaismo-bed-leveling`, preserving the URL's case and a white quiet zone. It is also available when there is no mesh.
-
-The assessment selects the best rating that satisfies **both** original limits:
-
-| LCD rating | Maximum height range (mm) | Maximum standard deviation (mm) |
-| --- | --- | --- |
-| PERFECT | 0.3 | 0.1 |
-| GOOD | 0.5 | 0.2 |
-| OK | 1.0 | 0.3 |
-| BAD | 2.0 | 1.0 |
-| HORRIBLE | Above either BAD limit | Above either BAD limit |
-
-Missing measurements appear gray and receive `INCOMPLETE` instead of a quality rating; an uninitialized mesh shows a message to run bed leveling. The viewer sends one drawing command at a time with at least `BED_LEVEL_VISUALIZER_DRAW_DELAY_MS` between commands (10 ms by default, minimum 5 ms). This pacing covers the initial screen, QR, legend, surface rectangles and grid lines, preventing an uninterrupted flood of drawing commands. Increase the interval, for example to 20 ms, if a panel needs more time. Pressing the encoder returns to Leveling with Bed Level Map selected, even while drawing; temperature management continues between commands. The viewer reads a snapshot of the mesh without moving the printer or changing calibration. It requires `AUTO_BED_LEVELING_BILINEAR` and can be selected in the GitHub Actions build dialog (the workflow toggle defaults to off).
-
-## Input shaping with FT_Motion (`M493`)
-
-The default profile uses **FT_Motion advanced shapers** (`FTM_SHAPER_*`). **Configure FT_Motion with `M493`, using the commands in the table below.** The LCD **Input Shaping menu applies only to legacy standard motion (`M593`)** and cannot configure FT_Motion. It is automatically disabled whenever `FT_MOTION` is compiled in. In GitHub Actions, selecting FT_Motion forces the legacy menu off even if its checkbox is also selected.
-
-To use **Control → Motion → Input Shaping**, disable `FT_MOTION` and enable `DWIN_INPUT_SHAPING_MENU` in `Configuration_adv.h` or the workflow. The menu enables legacy `INPUT_SHAPING_X/Y` together, using the configured frequency and damping defaults. It adjusts X/Y frequency (0 to disable an axis, otherwise up to 999.99 Hz within the timer's valid range) and damping ratio (0.00–1.00). Accepted values update the stepper's shaping delay and damping factors through the same setters as `M593`; no reboot is needed. `M593` reports the current values. Use **Control → Store Settings** or `M500` to persist them; `M501` reloads them. This LCD menu does not configure FT_Motion.
-
-| Command | Effect |
+| Item | This branch |
 | --- | --- |
-| `M493` | Report the current FT_Motion and shaper settings |
-| `M493 S1` / `M493 S0` | Enable / disable Fixed-Time Motion |
-| `M493 X C<mode> A<Hz>` | Shaper mode and frequency for X |
-| `M493 Y C<mode> A<Hz>` | Shaper mode and frequency for Y |
-| `M493 X Y I<zeta> Q<vtol>` | Damping ratio and vibration tolerance (EI-family shapers) |
+| Firmware identity | `v2.1.x Krasnaya 7` ([Version.h](Marlin/src/inc/Version.h)) |
+| Board / compilation target | `BOARD_CREALITY_V3_GD303`; STM32F103RE-class target (tested C13 hardware: GD32F303RET6) |
+| PlatformIO / profile | `STM32F103RET6_creality` / `c13_sd` |
+| Printing mode | Standalone SD |
+| LCD theme | Standard; artwork installed separately |
+| Thumbnails / plugin | Native SD thumbnail/metadata parser; no M9001 host drawing. LCD_E3V3SE integration is not included. |
+| Power-loss recovery | Optional for SD jobs; OFF by default; does not recover streamed host jobs |
+| AURA | Optional; **OFF by default**. |
+| Memory policy | C13 gate: 241,172 Flash / 26,214 static RAM bytes |
 
-Modes for `C`: `0` None, `1` ZV, `2` ZVD, `3` ZVDD, `4` ZVDDD, `5` EI, `6` 2HEI, `7` 3HEI, `8` MZV. Set the mode for every axis you want shaped, then save with `M500`.
+[Workflow options and defaults for `c13_sd`](docs/workflow-options.md) list the selections available on this branch.
 
-Example: 3-hump EI at 42 Hz on Y and ZV at 37 Hz on X.
+The default branch is **[c13_sd](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/tree/c13_sd)**. Choose the motherboard revision and printing mode before selecting firmware.
+
+| Branch | Board / target | Printing mode | LCD / thumbnail protocol | AURA |
+| --- | --- | --- | --- | --- |
+| [c13_pure_octoprint](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/tree/c13_pure_octoprint) | C13, STM32F103RE-class | Host only | Standard theme, M9001 v2 | Optional |
+| [c13_octorpint_cleanu_eva01](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/tree/c13_octorpint_cleanu_eva01) | C13, STM32F103RE-class | Host only | EVA-01 cosmetic theme, M9001 v2 | Optional |
+| [c13_sd](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/tree/c13_sd) | C13, STM32F103RE-class | Standalone SD | Native SD thumbnails and metadata | Optional |
+| [c13_octoprint](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/tree/c13_octoprint) | C13, STM32F103RE-class | SD + host | Legacy M9001 v1 | Unsupported; memory constrained |
+| [c14_sd](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/tree/c14_sd) | C14, STM32F401RE | Standalone SD | Native SD thumbnails and metadata | Under investigation |
+| [c14_octoprint](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/tree/c14_octoprint) | C14, STM32F401RE | SD + host | Legacy M9001 v1 | Under investigation |
+| [c14_pure_octoprint](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/tree/c14_pure_octoprint) | C14, STM32F401RE | Host only | M9001 v2 | Under investigation |
+
+C13 uses `BOARD_CREALITY_V3_GD303` and an STM32F103RE-class compilation target; GD32F303RET6 is confirmed on the tested C13 board. C14 has a separate STM32F401RE board/pin map and environment.
+
+**Host-only firmware still supports firmware installation through the SD bootloader.** It excludes printer-side SD job printing and PLR. Standalone SD builds retain ordinary serial G-code control; combined variants add OctoPrint LCD integration. EVA-01 changes appearance and firmware identity while sharing the Pure variant's functional architecture.
+
+For host thumbnails, use the maintained [LCD_E3V3SE plugin](https://github.com/navaismo/Octoprint-LCD_E3V3SE/tree/main), which supports both M9001 protocols. Pure/EVA need a v2-capable sender; combined variants use v1 START/C/END. Match the plugin, firmware and TFT artwork. See the [protocol compatibility guide](https://github.com/navaismo/Octoprint-LCD_E3V3SE/blob/main/docs/unified-protocols.md).
+
+Standard C14 firmware support remains available separately from AURA. AURA is not available on C14 while integration is under investigation; there is no confirmed dedicated C14 STM32F401 board for physical AURA validation or promised release date.
+
+## Build profiles and firmware distribution
+
+The machine configuration profile identifies the hardware variant. Build presets choose diagnostics and calibration tools:
+
+| Preset | Choose it for | Default policy |
+| --- | --- | --- |
+| **Production** | Everyday printing | AURA opt-in; extended instrumentation and resonance/Pinput calibration OFF; applicable hardware policy enforced |
+| **Diagnostic** | Troubleshooting and collecting additional information | Applicable AURA counters and driver debugging; extra memory may rule out some combinations |
+| **Development** | Advanced calibration and development | Explicit tool selection; does not enable every optional feature automatically |
+
+Leveling Debug (`DEBUG_LEVELING_FEATURE`) is **OFF in all presets and is not a workflow option**. It remains available through manual source configuration. Bed Level Visualizer, normal serial mesh output, Auto Z Offset and probing remain available.
+
+`Auto` follows the preset or mandatory hardware policy. Explicit choices are preserved; conflicting choices fail with an explanation. Pinput derives its resonance, FT Motion and emergency-parser dependencies. The legacy Input Shaping LCD menu requires FT Motion OFF.
+
+Lightweight `M9002` status is part of an AURA build; `AURA_DIAGNOSTICS` adds optional counters for troubleshooting. Hardware-required driver debugging is separate and may remain compiled in Production. Periodic driver monitoring is disabled by the preset policy.
+
+<a id="distribution-and-existing-files"></a>
+
+### Firmware downloads
+
+Start at the [user guide](https://navaismo.github.io/Marlin_bugfix_2.1_E3V3SE/) for published firmware and installation instructions. The distribution model is precompiled Production firmware for supported configurations, with Diagnostic, Development and custom selections through GitHub Actions.
+
+Choose firmware by board, printing mode and the explicit **AURA OFF/ON** label in [Releases](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/releases). AURA ON applies only to eligible C13 standalone SD, Pure OctoPrint and EVA01 builds; C14 and combined SD/host do not support AURA. Source defaults remain OFF. The older [Zelyonaya_1 bundles](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/releases/tag/Zelyonaya_1) contain C13 firmware; they are not C14 downloads.
+
+## Optional features and measured memory footprint
+
+<a id="common-switches"></a>
+
+These are marginal linked-memory measurements, not source-file sizes. Most controls use C13 Pure with AURA ON; SD-specific features use standalone SD, while FT Motion, driver-debug and legacy-shaping controls use AURA OFF. Dependencies can overlap, so costs are not universally additive and are not assumed identical on C14. **UNMEASURED is not zero.**
+
+| Feature | Purpose / dependencies | Availability | Default | Flash cost | RAM cost |
+| --- | --- | --- | --- | --- | --- |
+| AURA | Independent extrusion execution with centered triangular pressure advance. FT Motion; C13 standalone-E, UART, TMC_DEBUG and pulse policy; conventional LA excluded. | C13 Pure, C13 EVA01, C13 SD | OFF | +8,896 B | +1,196 B |
+| AURA diagnostics | Extended counters for troubleshooting AURA. AURA ON; lightweight M9002 status remains when counters are OFF. | C13 Pure, C13 EVA01, C13 SD | Auto (profile/policy) | +3,740 B | +364 B |
+| Auto Z Offset — Delta | Select the Delta-pattern automatic Z-offset routine. Shared mandatory probe/HX711 code remains; marginal cost does not represent the full probe subsystem. | All seven variants | ON | +0 B | +0 B |
+| Auto Z Offset — X | Select the X-pattern automatic Z-offset routine. Shared probe/HX711 subsystem; no recalibration or EEPROM reset occurs. | All seven variants | OFF | +16 B | +0 B |
+| Bed Level Visualizer | Inspect the colored mesh, assessment and QR from Leveling. Existing leveling mesh and DWIN; optional LCD helpers share code. | All seven variants | OFF | +5,176 B | +304 B |
+| Bed MINTEMP override | Existing option bypassing only the bed minimum-temperature check. Inventory control only, default OFF; never a memory-saving recommendation. | All seven variants | OFF | -24 B | +0 B |
+| Custom Extrude menu | Edit custom extrusion lengths from the LCD. DWIN menu; ordinary extrusion remains without the extra menu. | All seven variants | OFF: C13 SD; ON: other variants | +1,584 B | +0 B |
+| Driver debugging | TMC_DEBUG register diagnostics and M122. Mandatory with AURA; marginal standalone measurement uses AURA OFF. | All seven variants | Auto (profile/policy) | +8,200 B | +8 B |
+| Extra Preheat Labels | Add the extra material presets. Optional stored presets; existing EEPROM compatibility rules still apply. | All seven variants | OFF: C13 SD; ON: other variants | +1,664 B | +16 B |
+| FT Motion | Fixed-time motion, shaping and pressure compensation. Required by AURA and Pinput; incompatible with the legacy LCD shaping menu; Standard Motion remains compiled. | All seven variants | ON | +15,772 B | +4,132 B |
+| LCD Dimmer menu | Configure LCD brightness and dimming. DWIN; optional menus share rendering helpers. | All seven variants | OFF: C13 SD; ON: other variants | +816 B | +0 B |
+| LCD Input Shaping menu | Edit legacy M593 X/Y input shaping. FT Motion and AURA must be OFF; includes legacy X/Y shapers and their queues. | All seven variants | OFF | +4,624 B | +5,100 B |
+| LCD Skew menu | Calculate skew correction from LCD measurements. Derives SKEW_CORRECTION; table cost includes correction unless already present. | All seven variants | OFF | +5,488 B | +36 B |
+| LCD Thumbnail rendering | Render G-code thumbnails and supported metadata. Selectable in SD/legacy/C14 host workflows; fixed ON in Pure/EVA host architecture. | C13 SD, C13 SD+host, C14 SD, C14 SD+host; fixed ON: C13 Pure, C13 EVA01, C14 Pure | ON | +6,116 B | +3,540 B |
+| LCD Z Home menu | Edit the post-homing Z height. Optional stored field; selected configurations may have different EEPROM layouts. | All seven variants | OFF: C13 SD; ON: other variants | +564 B | +4 B |
+| MeatPack | Compress host serial G-code traffic. Serial protocol support; not a motion engine. | All seven variants | ON: host variants; OFF: standalone SD | +816 B | +40 B |
+| Native resonance testing | Generate native resonance calibration sweeps. FT Motion calibration; independent from Pinput host events. | All seven variants | Auto (profile/policy) | +4,544 B | +192 B |
+| OctoPrint plugin integration | Integrate host controls and printing status with the LCD. Selectable legacy/host branches; fixed ON in Pure/EVA. Legacy OFF control currently fails compilation (HostPrint guard). | C13 SD+host, C14 SD+host; fixed ON: C13 Pure, C13 EVA01, C14 Pure | ON | UNMEASURED | UNMEASURED |
+| One Click Print | Preview/start the selected newest SD print. Requires SD; unavailable in host-only Pure/EVA. | C13 SD, C13 SD+host, C14 SD, C14 SD+host | ON: standalone SD; OFF: host variants | +560 B | +0 B |
+| Pinput resonance events | Correlate resonance sweeps with the host plugin. Derives RESONANCE_TEST, FT_MOTION and EMERGENCY_PARSER. Package cost includes them unless already present. | C13 Pure, C13 EVA01, C13 SD+host, C14 Pure | OFF | +16,372 B | +572 B |
+| Power Loss Recovery | Save SD recovery checkpoints and expose the advanced LCD menu. POWER_LOSS_RECOVERY + DWIN_PLR_MENU; SD only; memory and periodic IO costs are separate concerns. | C13 SD, C13 SD+host, C14 SD, C14 SD+host | OFF | +6,812 B | +668 B |
+| Preheat Alert | Sound an alert when LCD preheating completes. Existing buzzer/DWIN support; independent of Print Done Sound. | All seven variants | OFF | +472 B | +8 B |
+| Print Done Sound | Play completion audio with the validated B3 ordering. DWIN_LCD_BEEP derived; runtime sound switch starts OFF even when compiled in. | All seven variants | ON: host variants; OFF: standalone SD | +648 B | +8 B |
+| Skew Correction | Apply configured geometric skew compensation. Underlying transformation is also required by the optional Skew menu. | All seven variants | OFF | +1,400 B | +12 B |
+
+<picture>
+  <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="docs/memory-footprint/charts/feature-flash-dark-mobile.svg">
+  <source media="(max-width: 600px)" srcset="docs/memory-footprint/charts/feature-flash-light-mobile.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/memory-footprint/charts/feature-flash-dark.svg">
+  <img alt="Marginal Flash consumption per feature; matched reference pairs vary by row" src="docs/memory-footprint/charts/feature-flash-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="docs/memory-footprint/charts/feature-ram-dark-mobile.svg">
+  <source media="(max-width: 600px)" srcset="docs/memory-footprint/charts/feature-ram-light-mobile.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/memory-footprint/charts/feature-ram-dark.svg">
+  <img alt="Marginal static RAM consumption per feature; excludes runtime stack and heap" src="docs/memory-footprint/charts/feature-ram-light.svg">
+</picture>
+
+[Mobile Flash — light](docs/memory-footprint/charts/feature-flash-light-mobile.svg) · [dark](docs/memory-footprint/charts/feature-flash-dark-mobile.svg) · [Mobile RAM — light](docs/memory-footprint/charts/feature-ram-light-mobile.svg) · [dark](docs/memory-footprint/charts/feature-ram-dark-mobile.svg). Purple identifies the manual-only development option below.
+
+| Manual development option | Source macro | Default in every preset | Marginal Flash | Marginal static RAM |
+| --- | --- | --- | ---: | ---: |
+| Leveling Debug (manual) | `DEBUG_LEVELING_FEATURE` | OFF; absent from workflows | +10,600 B | +24 B |
+
+Native resonance testing is independent of Pinput; the Pinput cost includes its sweep generator. Skew menu cost includes correction. Pure/EVA host thumbnail layout is fixed ON; the measured SD parser cost is not a removable Pure buffer price. OctoPrint integration is UNMEASURED because the matched OFF control fails compilation. See the [feature matrix and measurement pairs](docs/memory-footprint/FEATURE_COST_MATRIX.md) and [canonical JSON](docs/memory-footprint/FEATURE_COST_MATRIX.json).
+
+Environment and build preset are selectors, not features with a universal byte price. The table's default states describe workflow/profile policy; direct source configuration is a separate layer. A zero marginal result (for example the shared Auto Z Offset path) does not mean that the underlying subsystem occupies no memory.
+
+## Memory recommendations and configuration trade-offs
+
+<a id="memory-budget"></a>
+
+| C13 resource | Recommended operational budget |
+| --- | ---: |
+| Application Flash | **241,172 bytes** |
+| Static RAM | **26,214 bytes** |
+
+These conservative recommendations come from practical testing: configurations close to or above them have shown instability and unexpected resets. Custom feature selections remain available, but exceeding the C13 budgets is rejected by the supported build path; direct PlatformIO compilation does not bypass this check. Stability outside these budgets cannot be guaranteed.
+
+The C13 compilation target describes 512 KiB Flash and 64 KiB RAM. Its application allowance is 495,616 Flash bytes after the bootloader reservation (`0x08007000`). The operational budgets leave additional margin below those limits. Linked Flash counts `.text + .rodata + .data`; static RAM counts `.data + .bss` and excludes peak stack, interrupt nesting and other transient requirements.
+
+**GitHub Actions and direct `pio run` builds for the supported C13 product targets enforce the same memory gate.** An over-budget build fails the post-build gate and produces no eligible packaged BIN. Editing source configuration or invoking PlatformIO directly does not bypass enforcement; there is no workflow override. C14 retains its own board/linker limits; the C13 budgets are not applied to it. See the [measurement methodology](docs/memory-footprint/MEASUREMENT_METHODOLOGY.md).
+
+<a id="profile-footprints-and-practical-selections"></a>
+
+### Measured profile footprints
+
+Pure OctoPrint leaves more memory available because it omits printer-side SD printing. Standalone SD includes file browsing, filesystem state, thumbnail/metadata parsing and native SD controls, so enabling AURA calls for more selective optional features.
+
+| Measured configuration | Flash bytes | Static RAM bytes | Result |
+| --- | ---: | ---: | --- |
+| Pure Production, AURA OFF | 208,676 | 17,536 | Within C13 recommendations |
+| Pure Production, AURA ON — matched reference | 217,572 | 18,732 | Within C13 recommendations |
+| EVA-01 Production, AURA ON — matched reference | 217,564 | 18,732 | Within C13 recommendations |
+| C13 SD Production, AURA OFF | 229,428 | 22,464 | Within C13 recommendations |
+| C13 SD Production, AURA ON — workflow defaults | 238,308 | 23,660 | Within C13 recommendations |
+| C13 SD Production, AURA ON + sound | 238,956 | 23,668 | Within C13 recommendations |
+| Pure Diagnostic, AURA ON | 221,312 | 19,096 | Within C13 recommendations |
+| EVA-01 Diagnostic, AURA ON | 221,304 | 19,096 | Within C13 recommendations |
+| C13 SD Diagnostic, AURA ON | 242,048 | 24,024 | Rejected by C13 gate |
+| C13 combined Production, AURA OFF — workflow defaults | 252,260 | 28,284 | Rejected by C13 gate |
+| C14 SD Production, AURA OFF | 242,688 | 22,836 | C14 board/linker checks pass |
+| C14 combined Production, AURA OFF | 246,960 | 23,188 | C14 board/linker checks pass |
+| C14 Pure Production, AURA OFF | 210,888 | 17,548 | C14 board/linker checks pass |
+
+Pure/EVA **matched measurement references** turn four optional menus OFF. Pure's actual GUI defaults retain them and use **222,296 Flash / 18,752 static RAM bytes** with AURA ON. C13 SD defaults `dwin_custom_extrude`, `dwin_dimm_menu`, `dwin_zhome_menu` and `extra_preheat_labels` to OFF; all remain selectable. Other variants retain their own defaults.
+
+SD Diagnostic+AURA is **876 Flash bytes over budget**. Use the [recorded selections and configuration recipes](docs/memory-footprint/RECOMMENDED_WORKFLOW_CONFIGURATIONS.md) to compare complete builds. Costs overlap, so adding individual feature rows does not reliably predict a combination's final size. Explicit selections are never silently removed to make a build fit.
+
+## Advanced configuration and G-code
+
+<a id="enabling-and-disabling-features-by-hand"></a>
+
+Features are ordinary Marlin defines in `Configuration.h` and `Configuration_adv.h`. Comment/uncomment options such as `AURA`, `BED_LEVEL_VISUALIZER` or `POWER_LOSS_RECOVERY`, then derive/check the active hardware profile. Source definitions, preset defaults and explicit workflow choices are separate layers; dependency and sanity checks apply to the effective configuration.
+
+### Motion, shaping and pressure advance
+
+<a id="input-shaping-with-ft_motion-m493"></a>
+<a id="linear-advance-legacy-vs-ft_motion"></a>
+
+| Path | Controls | Role |
+| --- | --- | --- |
+| Conventional Linear Advance | `LIN_ADVANCE`, `M900 K…` | Standard-motion stepper advance |
+| Conventional FT Motion | `FT_MOTION`, `M493`, `M900 K…` | Upstream fixed-time trajectory, shapers and built-in advance |
+| AURA | `AURA`, `M900 K…`, `M9002` | FT trajectory with AURA PA/smoothing and dedicated E execution; excludes legacy `LIN_ADVANCE` |
+
+**Hybrid** means both FT Motion and conventional motion infrastructure remain compiled. It is not another AURA algorithm or selectable AURA mode, and is unrelated to combined SD/host printing. With Standard Motion selected, AURA's FT pressure compensation is inactive while its conventional E executor remains available.
+
+The LCD **Input Shaping** menu configures legacy `M593` X/Y shapers. To use it, disable FT Motion and AURA, enable `DWIN_INPUT_SHAPING_MENU` and retain the required legacy axes. Its live frequency/damping settings share M593 and EEPROM persistence. FT shaping is configured with M493.
+
+| Command | Effect / persistence |
+| --- | --- |
+| `M493` | Report FT Motion and shaper configuration |
+| `M493 S1` / `M493 S0` | Enable FT Motion / select conventional motion |
+| `M493 X C<mode> A<Hz>` / `M493 Y C<mode> A<Hz>` | Set FT shaper type and frequency |
+| `M493 X Y I<zeta> Q<vtol>` | Set damping/vibration tolerance where supported |
+| `M493 P0` / `M493 P1` | Disable/enable conventional FT advance without replacing K |
+| `M900 K<value>` | Set pressure-advance K; M500 saves supported settings |
+| `M9002` | Lightweight AURA status when compiled in |
+| `M9002 S1 T<seconds>` | Set the AURA triangular window, 0.002–0.080 s; **not saved by M500** |
+| `M593` | Report/set legacy standard-motion input shaping |
+
+FT shapers: `0` None, `1` ZV, `2` ZVD, `3` ZVDD, `4` ZVDDD, `5` EI, `6` 2HEI, `7` 3HEI, `8` MZV. For example:
 
 ```gcode
 M493 Y C7 A42
@@ -246,115 +301,174 @@ M493 X C1 A37
 M500
 ```
 
-Factory defaults: X none at 37 Hz, Y 3HEI at 42 Hz. To change them, edit `FTM_DEFAULT_SHAPER_*` and `FTM_SHAPING_DEFAULT_FREQ_*` in `Configuration_adv.h` and follow the profile steps above.
+These frequencies are starting values, not measurements for every printer. Start PA at K=0 and calibrate for the actual filament, hotend and print conditions. Keep the printer's measured E-steps; a reference machine's K or E calibration is not a universal default. `M900 K0` bypasses AURA's triangular compensation while retaining its E executor.
 
-## Linear Advance: legacy vs FT_Motion
+### Resonance and Pinput
 
-There are two independent Linear Advance implementations, and this fork uses the FT_Motion one.
+<a id="resonance-tests-with-pinput_shaping-m495--m496"></a>
 
-| | Legacy `LIN_ADVANCE` | FT_Motion built-in advance |
+`resonance_test` selects native M495/M496 calibration sweeps, with Auto defaulting OFF. Pinput host events are not offered by this branch's workflow. Use a supporting Pure/EVA or C13 combined host variant for that integration. Normal FT Input Shaping does not require either calibration tool. [Native command and project protocol reference](docs/advanced-reference.md#resonance-host-protocol).
+
+<a id="lcd-calibration-presets-and-recovery"></a>
+
+### LCD calibration and recovery
+
+Automatic Z Offset offers Delta and X patterns with shared probing infrastructure. Failed measurements return through the LCD's failure handling rather than accepting an invalid result. The optional **Leveling → Bed Level Map** displays the filled mesh, min/max/range/standard deviation, an assessment and QR help without moving the printer. Six-by-six measured points form five-by-five surface cells. [Assessment thresholds and drawing controls](docs/advanced-reference.md#bed-level-map).
+
+`PREHEAT_ALERT` sounds three short beeps when an LCD preheat reaches its selected nozzle/bed targets. Preset editing does not arm heating or the alert. Cooldown, target changes and print start cancel it; material presets remain independent.
+
+`DWIN_PRINT_DONE_SOUND` adds a completion-sound switch under **Prepare → Display Settings**. The runtime switch starts OFF, M500 saves it and M502 resets it. Completion audio precedes the final Completed redraw to avoid interleaving them. The feature's compiled default is OFF for standalone SD and ON for host variants.
+
+Enhanced PLR is **OFF by default** and available for SD jobs. One workflow option enables `POWER_LOSS_RECOVERY` and `DWIN_PLR_MENU` together. **Control → Power-loss recovery** exposes heater behavior, bed boost, auto-resume temperature, Z clearance, purge length and checkpoint interval; M500/M501/M502 save/load/reset. Recovery takes priority over One Click Print and uses the standard progress screen. Streamed OctoPrint jobs are outside PLR's scope. [Recovery details](docs/power-loss-recovery.md).
+
+### OctoPrint and thumbnail protocols
+
+This branch renders **native SD thumbnails and metadata** on the printer. It has no M9001 host drawing or LCD_E3V3SE plugin integration. The table below compares the project's separate protocols.
+
+<a id="host-octoprint-integration"></a>
+<a id="m9001-v2-architecture"></a>
+
+Standalone SD keeps normal serial G-code control but excludes the host LCD plugin layer. MeatPack is selectable for a compatible serial sender and starts OFF here; it does not add OctoPrint LCD integration.
+
+| Integration | Image processing / transport | Firmware |
 | --- | --- | --- |
-| Enabled by | `#define LIN_ADVANCE` (commented out in this fork) | Automatically, whenever `FT_MOTION` is on and the machine has extruders |
-| Where it runs | Stepper ISR, per planner block | Trajectory generator (1 kHz), added to the extruder position |
-| Applies to | The standard-motion planner | Only moves executed by FT_Motion |
-| K-factor | `M900 K<mm>` | The same `M900 K<mm>` (default `ADVANCE_K 0.0`, i.e. no effect until you set it) |
+| SD thumbnails | Printer parses supported embedded thumbnails and metadata | SD-capable variants |
+| M9001 v1 | Host sends RGB565 rows with START/C/END | Combined SD/host |
+| M9001 v2 | Host fits 96×96 images and batches validated drawing operations | Pure/EVA |
 
-How the FT_Motion version behaves:
+Native printing screens retain Tune/Pause/Stop controls and supported print information. The M9000 metadata interface for v2 cards belongs to the Pure/EVA variants. M117 temporarily shows messages in the blue header for ten seconds, then restores the normal title.
 
-- For printing moves it adds `extruder velocity x K` to the extruder trajectory, so pressure is built up ahead of acceleration and relieved before deceleration.
-- Retract and unretract moves are **not** advanced, so retractions behave as the slicer wrote them.
-- `LIN_ADVANCE` stays commented out in this fork. FT_Motion does not need it, and enabling it only adds the legacy ISR code (more flash) without changing FT_Motion moves.
-- `M493 P0` / `M493 P1` turns the advance term off or on at runtime without changing K (see the `M493` help in `Marlin/src/gcode/feature/ft_motion/M493.cpp`).
+<a id="lcd-screens"></a>
 
-**Effect on extrusion.** Because K is shared through `M900`, a K value in your slicer start G-code is applied by FT_Motion even though `LIN_ADVANCE` is commented out. On this printer a start G-code carrying `M900 K0.10` coincided with under-extrusion after a number of retractions. The prints were good again after removing that line from the slicer start G-code, recalibrating E-steps and lowering the speed. Treat K as untuned: leave it at `0` until you have calibrated it (a pressure-advance pattern is the usual way), then set it with `M900 K<value>` and save with `M500`.
+<p align="center"><img src="docs/assets/lcd/progress-cube.png" width="92" alt="Native progress cube artwork"></p>
 
-## Guardrails
+TFT artwork is installed separately from printer firmware. [Thumbnail protocols, native layout and rendering details](docs/advanced-reference.md#thumbnail-protocols) cover packet formats and metadata fields.
 
-The guardrails compare against `HEAD`, so commit before running them.
+### EEPROM and thermal safety
 
-```sh
-python3 buildroot/share/e3v3se/check_profile.py boundary   # edits to upstream-owned files must not grow
-python3 buildroot/share/e3v3se/check_profile.py config     # config files match upstream + profile
-python3 buildroot/share/e3v3se/check_profile.py build      # RAM/flash must not exceed the baseline
+<a id="bed-minimum-temperature-safety-override"></a>
+
+Matching C13 configurations retain the V93 EEPROM layout and separate wizard/PLR regions. Optional features can affect the layout, so check compatibility when changing a build's feature set. M500/M501/M502 operate on compiled-in settings. Firmware compilation timestamps and Version.h distribution metadata have different roles; branch-specific firmware names remain authoritative.
+
+`E3V3SE_IGNORE_BED_MINTEMP` is OFF by default. Enabling it bypasses only the bed minimum-temperature shutdown; MAXTEMP, runaway and heating-failed protection remain active. Its negative Flash cost is not a memory-saving recommendation. Check faulty sensors/wiring rather than treating an override as a repair.
+
+## Repository architecture and upstream integration
+
+<a id="why-this-architecture"></a>
+<a id="project-structure"></a>
+<a id="configuration-profiles"></a>
+<a id="how-the-pieces-fit-together"></a>
+
+Upstream owns the motion, thermal, G-code and HAL foundations. Printer-specific code lives in `Marlin/src/e3v3se/` and `Marlin/src/lcd/dwin/creality/`, with source filters and feature guards controlling inclusion. Configuration profiles derive the machine headers from upstream configuration plus reviewed overrides and residual patches.
+
+```mermaid
+flowchart TB
+    U["Upstream Marlin / HAL / pristine configuration"] --> A["Profile apply / derive"]
+    P["Machine overrides + residual patches"] --> A
+    A --> C["Configuration headers"]
+    U --> B["PlatformIO build"]
+    C --> B
+    F["E3V3SE and DWIN features"] --> B
+    G["Boundary, configuration and build checks"] -. review .-> B
 ```
 
-Use `--update` only after a deliberate, reviewed change. A new edit to an upstream-owned file has to be added to the boundary list in `baseline.json` on purpose.
+| Location | Responsibility |
+| --- | --- |
+| `Marlin/src/e3v3se/` | Printer-specific calibration, SD/host integration and optional AURA modules |
+| `Marlin/src/lcd/dwin/creality/` | Native LCD controls and rendering |
+| `buildroot/share/e3v3se/profiles/` | Hardware overrides and residual configuration patches |
+| `config_profile.py` | Apply, derive, check and review stale profile options |
+| `build_profiles.json`, `build_config.py`, `build_workflow.py` | Preset resolution and workflow generation |
+| `check_profile.py`, `baseline.json` | Reviewed source/configuration/build boundaries |
 
-## Merging upstream
+The active profile here is `c13_sd`; source availability depends on the variant. The [upstream integration report](docs/upstream-integration-2026-11.md) and [fork working rules](AGENTS.E3V3SE.md) explain the ownership boundaries.
 
-The November integration and its compatibility checks are described in
-[`docs/upstream-integration-2026-11.md`](docs/upstream-integration-2026-11.md).
+<a id="merging-upstream"></a>
 
-1. Merge `bugfix-2.1.x` and resolve conflicts in favor of upstream, keeping the fork hooks.
-2. Take upstream's `Configuration.h` and `Configuration_adv.h`, then run `config_profile.py apply`. It fails loudly if a residual patch no longer applies.
-3. Run `config_profile.py stale` to review upstream options that the profile turns off.
-4. Run the three guardrails and build every profile.
-5. Flash and print a test object before releasing.
+When updating upstream, review changed interfaces and preserve the fork hooks. Apply the hardware profile to the appropriate upstream configuration, adapt failed residual patches and review stale overrides. Validate affected variants before release; taking old fork code wholesale can undo an upstream fix. [Detailed configuration and merge procedures](docs/advanced-reference.md#profile-and-upstream-maintenance).
 
-## Host (OctoPrint) integration
+## Building and customization
 
-The `c13_octoprint` profile enables the host layer in `Marlin/src/e3v3se/OctoHost.*`, designed for the [OctoPrint-LCD_E3V3SE](https://github.com/navaismo/Octoprint-LCD_E3V3SE) plugin:
+<a id="building"></a>
+<a id="building-and-guardrails"></a>
+<a id="guardrails"></a>
 
-- `M9000` drives the print and finish screens and the print details (file name, time, progress).
-- `M9001` streams the thumbnail (RGB565, 96 px wide) line by line.
-- `M115` or `M9000 A1` marks the host as connected. `HOST_LINK_UP()` then enables host prompts for pause, resume and filament change; without the plugin, stock upstream behavior is kept.
-- MeatPack is enabled and the emergency parser is kept in sync with it, so `M876`, `M108` and `M410` keep working.
-
-## Bed minimum-temperature safety override
-
-`E3V3SE_IGNORE_BED_MINTEMP` is disabled by default in all four branches, so the bed `MINTEMP` check remains active. Enable the override by uncommenting it in `Configuration.h` or selecting **E3V3SE_IGNORE_BED_MINTEMP** in the GitHub Actions build dialog (default: off). Enabling it suppresses only the bed `MINTEMP` shutdown; `BED_MAXTEMP`, thermal runaway protection, and the bed heating-failed (`WATCH_BED`) protection remain active.
-
-This override should not be enabled when the bed sensor is required for safe
-operation. A disconnected sensor can otherwise go unnoticed.
-
-## Building
-
-PlatformIO is the build system. Use a recent PlatformIO Core (6.2 or newer).
+Use PlatformIO Core 6.2 or newer with the repository's pinned STM32 environment and dependencies:
 
 ```sh
-pio run -e STM32F103RET6_creality    # C13 (c13_sd)
+pio run -e STM32F103RET6_creality
 ```
 
-Native unit tests and the upstream build tests are available through the Makefile (`make unit-test-all-local`, `make tests-all-local`).
+Direct PlatformIO builds use the checked-out source configuration. For preset resolution before compiling:
 
-### Building with GitHub Actions
+```sh
+python3 buildroot/share/e3v3se/build_firmware.py --profile Production
+# Other presets: --profile Diagnostic or --profile Development
+python3 buildroot/share/e3v3se/build_firmware.py --profile Production AURA=true
+```
 
-The `c13_sd` branch (C13 SD card) ships a manual workflow, [`build-marlin.yml`](.github/workflows/build-marlin.yml), that compiles the firmware on GitHub so no local toolchain is needed. Fork the repository first; Actions run in your own fork.
+After intentional configuration edits:
 
-1. Open your fork on GitHub, go to **Actions**, and select **Build E3V3SE Firmware**. If workflows are disabled in the fork, click **I understand my workflows, go ahead and enable them**.
-2. Click **Run workflow** and choose the `c13_sd` branch.
-3. Keep the environment at `STM32F103RET6_creality` and set the feature toggles you want (thumbnails, Z-offset routines, FT_Motion, DWIN menus, preheat labels and so on). The defaults match the committed configuration of this branch: `ONE_CLICK_PRINT` on; `OCTOPRINT_PLUGIN` and MeatPack are not offered.
-4. Click **Run workflow** and wait for the job to finish. The log ends with a RAM and flash usage report.
-5. Download the `firmware-c13_sd-STM32F103RET6_creality` artifact from the run summary. It contains the `firmware*.bin` file and is kept for 7 days.
+```sh
+python3 buildroot/share/e3v3se/config_profile.py --profile c13_sd derive
+python3 buildroot/share/e3v3se/config_profile.py --profile c13_sd check
+```
 
-Each toggle only overrides the matching define for that single build; nothing is committed back to the repository. To make a choice permanent, edit the profile as described in [Configuration profiles](#configuration-profiles). Check the reported memory usage against the [Memory budget](#memory-budget) before flashing, and enable `DWIN_INPUT_SHAPING_MENU` only with `FT_MOTION` disabled, and `DWIN_SKEW_MENU` only together with `SKEW_CORRECTION`. Selecting FT_Motion forces the legacy input shaping menu off for that build.
+The `.github/scripts/apply_marlin_options.py NAME=true|false` interface is also supported. The request and final compiler-derived manifest distinguish requested features from their effective dependency-resolved configuration. The product build hook applies the memory gate to direct builds as well.
 
-## Memory budget
+### GitHub Actions
 
-Current `c13_sd` build (2026-11-20, stock fan PWM): **22,812 bytes static RAM** / **239,124 bytes application Flash**. See the [six-variant memory and validation report](docs/releases/2026-11-15.md).
+<a id="building-with-github-actions"></a>
 
-Flash and RAM are hard limits on the STM32F103RE (512 KB flash, 64 KB RAM). The reviewed baseline is stored in `buildroot/share/e3v3se/baseline.json`; the `build` guardrail fails when firmware grows beyond it. Check usage after enabling or adding a feature.
+Open **Actions → Build E3V3SE Firmware → Run workflow**. Select the distribution branch, leave the environment at `STM32F103RET6_creality`, choose a build preset and select optional features. Production is the everyday starting point. AURA is selectable here and starts OFF. [See this branch's complete option/default list](docs/workflow-options.md).
 
-## Further documentation
+Eligible runs package BIN/ELF/MAP, a manifest and checksums; artifact retention is normally seven days. Rejected combinations retain reports without an eligible firmware payload. There is no Leveling Debug checkbox or memory-budget override. Check both the configuration and memory summary before installation.
 
-- [`AGENTS.E3V3SE.md`](AGENTS.E3V3SE.md): working rules for this fork.
-- [`MEMORY.md`](MEMORY.md): branch map, history and technical decisions.
-- [`.github/copilot-instructions.md`](.github/copilot-instructions.md): build, test and architecture notes for AI assistants.
-- `docs/`: upstream Marlin technical documents.
+The boundary/config/build guardrails compare with HEAD; update a baseline only after review. [Developer checks and native test entry points](docs/advanced-reference.md#developer-checks) provide the detailed commands.
 
----
+## Validation and known limitations
 
-The original Marlin README follows, as required by the upstream project's policy.
+The AURA evidence below concerns the supported C13 paths.
 
-<br>
-<br>
+AURA has undergone automated regression tests, ARM compilation, extrusion replay comparisons and physical C13 printer testing. LCD tests cover menu navigation and coexistence, independent preheat presets, status-message ownership, completion, SD/host lifecycle and pause/M600/purge handling. EEPROM and linked-memory checks complement those tests.
+
+The maintainer also reports **more than seven hours of complex PETG EVA-02 printing with AURA and PA enabled**, using **K=0.080–0.096**, without reported extrusion or motion failures. This is practical printing experience, not an instrumented hardware measurement; the K values are specific to that setup.
+
+| Limitation | Current status |
+| --- | --- |
+| SD+AURA with completion sound | Fits the measured budget; that exact combination lacks dedicated physical validation |
+| SD+AURA with PLR | Exceeds the current Flash budget |
+| C13 combined SD/host | Memory constrained; AURA unsupported; the recorded default non-AURA combination also exceeds the C13 budgets |
+| C14 AURA | Under investigation; standard C14 compilation does not establish physical AURA validation |
+| Pause/resume positional shift | Remains outside the current AURA scope |
+| Driver investigations | UART/semiconductor research is separate; not every driver-mode or extrusion issue is resolved |
+
+Native simulation, replay, linked memory and physical printer tests establish different things. In particular, software counters and conceptual diagrams are not electrical measurements. Use the exact board/configuration and calibration appropriate to the printer.
+
+## Documentation and community
+
+<a id="further-documentation"></a>
+
+- [User guide — English, Español, Русский](https://navaismo.github.io/Marlin_bugfix_2.1_E3V3SE/): firmware selection, installation, calibration and everyday printing.
+- [Project Wiki](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/wiki): extended procedures and technical references.
+- [Build profile reference](buildroot/share/e3v3se/BUILD_PROFILES.txt), [active profile](buildroot/share/e3v3se/active_profile) and [measured feature costs](docs/memory-footprint/FEATURE_COST_MATRIX.md).
+- [Advanced command/protocol reference](docs/advanced-reference.md), [power-loss recovery](docs/power-loss-recovery.md) and [calibration controls](#lcd-calibration-and-recovery).
+- [LCD_E3V3SE](https://github.com/navaismo/Octoprint-LCD_E3V3SE) and [Pinput_Shaping](https://github.com/navaismo/Octoprint-Pinput_Shaping) plugins.
+- [Issues and support](https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE/issues): include board revision, exact firmware name/commit, configuration and relevant serial output.
+- [Marlin documentation](https://marlinfw.org/docs/basics/introduction.html) and [upstream G-code reference](https://marlinfw.org/meta/gcode/).
+
+## Credits, license and upstream attribution
+
+Kraplax and Navaismo maintain this project with community contributions, issue reports and printer tests. Thanks to the Marlin developers, the Ender-3 V3 SE community and everyone sharing fixes and measurements. Creality's printer references, [eduard-sukharev's TJC reverse engineering](https://github.com/eduard-sukharev/TJC-firmware-reverse-engineering) and the OctoPrint community have all helped shape the fork.
+
+AURA originated in Project R89. Its smoothing work draws on established extrusion research, including Kevin O'Connor's GPLv3 Klipper work, with attribution retained in the source. Marlin supplies the trajectory and Input Shaping foundations. The original AURA branding and LCD artwork retain their [credits](docs/assets/README.md).
+
+Marlin and this fork use the [GNU GPL v3](LICENSE). [Upstream Marlin](https://github.com/MarlinFirmware/Marlin) remains the foundation; its original README, branding, badges and acknowledgements follow unchanged.
+
+<a id="marlin-3d-printer-firmware"></a>
+
 <hr>
-<br>
 
-<br>
-<br>
-<hr>
-<br>
 <p align="center"><img src="buildroot/share/pixmaps/logo/marlin-outrun-nf-500.png" height="250" alt="MarlinFirmware's logo" /></p>
 
 <h1 align="center">Marlin 3D Printer Firmware</h1>
