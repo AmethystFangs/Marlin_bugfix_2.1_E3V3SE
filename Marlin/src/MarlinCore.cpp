@@ -1028,6 +1028,14 @@ void Marlin::stop() {
 
   print_job_timer.stop();
 
+  // Abort any active SD print so stopped state cannot race through remaining G-code to 100%
+  #if HAS_MEDIA
+    if (card.isStillPrinting()) {
+      card.abortFilePrintSoon();
+      TERN_(DWIN_CREALITY_LCD, dwin_abort_flag = true);
+    }
+  #endif
+
   #if ANY(PROBING_FANS_OFF, ADVANCED_PAUSE_FANS_PAUSE)
     Fan::all_resume(); // Un-pause fans for safety
   #endif

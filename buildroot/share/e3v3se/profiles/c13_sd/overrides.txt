@@ -111,6 +111,7 @@ Configuration.h E FIL_RUNOUT_STATE HIGH
 Configuration.h E AUTO_BED_LEVELING_BILINEAR
 Configuration.h E ENABLE_LEVELING_AFTER_G28
 Configuration.h E PREHEAT_BEFORE_LEVELING
+Configuration.h D SEGMENT_LEVELED_MOVES
 Configuration.h E LEVELED_SEGMENT_LENGTH 1.0
 Configuration.h E G26_MESH_VALIDATION
 Configuration.h E GRID_MAX_POINTS_X 6
@@ -154,8 +155,8 @@ Configuration_adv.h D DEFAULT_KF_LIST
 Configuration_adv.h E EXTRUDER_RUNOUT_MINTEMP 170
 Configuration_adv.h E FAN_MIN_PWM 50
 Configuration_adv.h E E0_AUTO_FAN_PIN PC1
-Configuration_adv.h E BLTOUCH_DELAY 350
-Configuration_adv.h E BLTOUCH_HS_MODE true
+Configuration_adv.h E BLTOUCH_DELAY 500
+Configuration_adv.h E BLTOUCH_HS_MODE false
 Configuration_adv.h E FT_MOTION
 Configuration_adv.h E FTM_IS_DEFAULT_MOTION
 Configuration_adv.h E FTM_DEFAULT_SHAPER_Y ftMotionShaper_3HEI

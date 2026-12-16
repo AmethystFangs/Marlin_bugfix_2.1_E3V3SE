@@ -806,6 +806,7 @@ extern HMI_Flag_t HMI_flag;
 #define hmiFlag HMI_flag // cardreader.cpp (upstream) refers to hmiFlag
 extern bool reset_flag; // Suppress one-click print after a reset / first-boot language pick
 extern bool end_flag; //Prevent repeated refresh of curve completion instructions
+extern bool dwin_abort_flag; // Flag to reset feedrate and return to MainMenu on abort
 // Show ICO
 void ICON_Print(bool show);
 void ICON_Prepare(bool show);
