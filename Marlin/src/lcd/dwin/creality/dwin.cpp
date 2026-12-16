@@ -256,7 +256,7 @@ bool dwin_abort_flag = false; // Flag to reset feedrate, return to Home
 
     void start() {
       if (!enabled || phase) return;
-      phase = 9; // Pending completion rendering and UART drainage; no GPIO edge yet.
+      phase = 7; // Pending completion rendering and UART drainage; no GPIO edge yet.
       deadline = millis();
     }
 
@@ -270,23 +270,23 @@ bool dwin_abort_flag = false; // Flag to reset feedrate, return to Home
             || TERN0(SDSUPPORT, checkkey == PrintProcess || checkkey == ThumbPrint));
       if (!completed) {
         // SD completion can be observed while a menu still owns the screen.
-        if (phase == 9 && TERN0(SDSUPPORT, HMI_flag.print_finish)) return;
+        if (phase == 7 && TERN0(SDSUPPORT, HMI_flag.print_finish)) return;
         cancel(); return;
       }
-      if (phase == 9) {
+      if (phase == 7) {
         if (TERN0(M9001_DRAW_PROTOCOL, HostPrint::finish_pending()) || !DWIN_TransmitIdle()) return;
-        phase = 8;
+        phase = 6;
         deadline = millis();
         return; // Start on the next UI tick, as in the physically validated B3 sequence.
       }
       if (PENDING(millis(), deadline)) return;
-      // 4-pulse item-pickup rhythm (short, short, short, long: 80/80/80/360 ms)
-      // with 40 ms gaps. Active buzzer on PB0 has a single fixed pitch.
+      // Fixed-frequency confirmation: short, short, long (80 / 80 / 240 ms),
+      // with 80 ms gaps. No delays, tone queue, samples or serial traffic.
       const bool sounding = !(phase & 1);
       #if PIN_EXISTS(BEEPER)
         WRITE(BEEPER_PIN, sounding ? HIGH : LOW);
       #endif
-      deadline = millis() + (phase == 2 ? 360 : sounding ? 80 : 40);
+      deadline = millis() + (phase == 2 ? 240 : 80);
       --phase;
     }
   }
