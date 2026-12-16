@@ -26,7 +26,7 @@ int main(int argc,char**argv){assert(argc==2);std::string test=argv[1];start(tru
  ring_empty=false;tc=false;
  if(test=="sd-owner"){
   checkkey=Tune;HMI_flag.print_finish=true;PrintDoneSound::start();advance(500);assert(highs()==0);
-  checkkey=PrintProcess;HMI_flag.print_finish=false;HMI_flag.done_confirm_flag=true;ring_empty=tc=true;advance(1000);assert(highs()==3);return 0;
+  checkkey=PrintProcess;HMI_flag.print_finish=false;HMI_flag.done_confirm_flag=true;ring_empty=tc=true;advance(1000);assert(highs()==4);return 0;
  }
  done();advance(400);complete();assert(highs()==0); // All deferred rows have finished; ring still occupied.
  if(test=="cancel"||test=="new-job"||test=="confirm"||test=="safety"||test=="kill"){
@@ -45,12 +45,12 @@ int main(int argc,char**argv){assert(argc==2);std::string test=argv[1];start(tru
  ring_empty=true;advance(40);assert(highs()==0); // Empty ring with TC still low is insufficient.
  tc=true;advance(1);assert(highs()==0);advance(1);
  if(test=="disabled"){assert(pins.empty());return 0;}
- assert(highs()==1);auto first=pins.front().at;done();advance(1000);assert(pins.size()==6&&highs()==3);
- uint32_t expected[]={0,80,160,240,320,560};for(int i=0;i<6;++i)assert(uint32_t(pins[i].at-first)==expected[i]);
+ assert(highs()==1);auto first=pins.front().at;done();advance(1000);assert(pins.size()==8&&highs()==4);
+ uint32_t expected[]={0,80,120,200,240,320,360,720};for(int i=0;i<8;++i)assert(uint32_t(pins[i].at-first)==expected[i]);
  complete();assert(pixels[50*240+30]==70); // Retained thumbnail and native Confirm/progress.
 }
 '''
-p=O/'sequence.cpp';p.write_text(code);binary=O/'sequence';subprocess.run(['clang++','-std=c++17','-g','-fsanitize=address,undefined','-DSOUND_FEATURE=1','-DAURA_DIAGNOSTICS=1','-I',str(R),str(p),'-o',str(binary)],check=True)
+p=O/'sequence.cpp';p.write_text(code);binary=O/'sequence';subprocess.run([os.environ.get('CXX','clang++'),'-std=c++17','-g','-fsanitize=address,undefined','-DSOUND_FEATURE=1','-DAURA_DIAGNOSTICS=1','-I',str(R),str(p),'-o',str(binary)],check=True)
 rows=[]
 for name in ['normal','disabled','wrap','cancel','new-job','confirm','safety','kill','removed-commands','sd-owner']:
  r=subprocess.run([str(binary),name],capture_output=True,text=True,env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0'));(O/(name+'.log')).write_text(r.stdout+r.stderr);rows.append({'case':name,'exit':r.returncode});assert r.returncode==0,(name,r.stderr)

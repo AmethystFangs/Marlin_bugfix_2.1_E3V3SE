@@ -138,14 +138,14 @@ int main(){
  PrintDoneSound::enabled=true;HMI_flag.done_confirm_flag=true;checkkey=M117Info;now=100;
  PrintDoneSound::start();PrintDoneSound::tick();assert(pins.empty());++now;PrintDoneSound::tick();
  assert(pins.size()==1&&pins[0].on);PrintDoneSound::start(); // No restart while playing.
- drain();assert(pins.size()==6);
- uint32_t times[]={101,181,261,341,421,661};
- for(int i=0;i<6;++i){assert(pins[i].time==times[i]);assert(pins[i].on==!(i&1));}
+ drain();assert(pins.size()==8);
+ uint32_t times[]={101,181,221,301,341,421,461,821};
+ for(int i=0;i<8;++i){assert(pins[i].time==times[i]);assert(pins[i].on==!(i&1));}
  // Disabling while sounding releases the pin; clock rollover is safe.
  PrintDoneSound::start();PrintDoneSound::tick();PrintDoneSound::enabled=false;
  PrintDoneSound::tick();assert(!pins.back().on);auto n=pins.size();drain();assert(pins.size()==n);
  PrintDoneSound::enabled=true;now=UINT32_MAX-70;pins.clear();PrintDoneSound::start();
- PrintDoneSound::tick();drain();assert(pins.size()==6&&!pins.back().on);
+ PrintDoneSound::tick();drain();assert(pins.size()==8&&!pins.back().on);
  // Menu toggles only the completion switch; Store uses the existing save path.
  select_display.now=0;Draw_Display_Menu();assert(labels.back()=="Print done sound");
  constexpr int done_item=DWIN_DIMM_MENU?5:2,store_item=done_item+1;
@@ -163,9 +163,9 @@ int main(){
  #if HOST_VARIANT
  checkkey=MainMenu;parser.key='S';parser.value=1;GcodeSuite::M9000();
  parser.key='F';GcodeSuite::M9000();PrintDoneSound::tick();drain();
- assert(pins.size()==6&&HMI_flag.done_confirm_flag);GcodeSuite::M9000();drain();assert(pins.size()==6);
+ assert(pins.size()==8&&HMI_flag.done_confirm_flag);GcodeSuite::M9000();drain();assert(pins.size()==8);
  checkkey=MainMenu;parser.key='S';GcodeSuite::M9000();assert(!HMI_flag.done_confirm_flag);
- parser.key='F';GcodeSuite::M9000();PrintDoneSound::tick();drain();assert(pins.size()==12);
+ parser.key='F';GcodeSuite::M9000();PrintDoneSound::tick();drain();assert(pins.size()==16);
  #endif
  // SD completion is observed even in a menu and during host drawing ownership.
  #if SDSUPPORT
@@ -173,9 +173,9 @@ int main(){
  checkkey=Display_Menu;HMI_flag.done_confirm_flag=false;LcdDraw::busy=true;HMI_flag.print_finish=true;DWIN_Update();drain();
  assert(pins.empty()); // No alert until SD completion actually owns a rendered screen.
  checkkey=ThumbPrint;HMI_flag.done_confirm_flag=true;HMI_flag.print_finish=false;LcdDraw::busy=false;
- DWIN_Update();drain();assert(pins.size()==6);DWIN_Update();drain();assert(pins.size()==6);
+ DWIN_Update();drain();assert(pins.size()==8);DWIN_Update();drain();assert(pins.size()==8);
  HMI_flag.print_finish=false;DWIN_Update(); // Abort/no completion stays silent.
- drain();assert(pins.size()==6);HMI_flag.print_finish=true;DWIN_Update();drain();assert(pins.size()==12);
+ drain();assert(pins.size()==8);HMI_flag.print_finish=true;DWIN_Update();drain();assert(pins.size()==16);
  #endif
 }
 #else
