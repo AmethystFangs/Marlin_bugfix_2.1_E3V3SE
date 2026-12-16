@@ -85,8 +85,8 @@ lin 3D Printer Firmware
 #define CORP_WEBSITE WEBSITE_URL
 #endif
 
-#define CORP_WEBSITE_C "github.com/navaismo"
-#define CORP_WEBSITE_E "github.com/navaismo"
+#define CORP_WEBSITE_C STRING_CONFIG_H_AUTHOR
+#define CORP_WEBSITE_E STRING_CONFIG_H_AUTHOR
 #define PAUSE_HEAT
 #define CHECKFILAMENT true
 
@@ -5858,6 +5858,7 @@ void Draw_PStats_Menu()
 
 void Draw_Info_Menu()
 {
+  #define INFO_BUILD_STAMP __DATE__ " " __TIME__
   Clear_Main_Window();
   HMI_flag.Refresh_bottom_flag = true; // Flag does not refresh bottom parameters
 #if ENABLED(DWIN_CREALITY_480_LCD)
@@ -5870,7 +5871,8 @@ void Draw_Info_Menu()
     DWIN_ICON_Show(HMI_flag.language, LANGUAGE_Contact, 81, 229); // Contact us
 
     DWIN_Draw_String(false, false, font8x16, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(MACHINE_SIZE) * MENU_CHR_W) / 2 + 20, 120, F(MACHINE_SIZE));
-    DWIN_Draw_String(false, false, font8x16, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(SHORT_BUILD_VERSION) * MENU_CHR_W) / 2 + 20, 195, F(SHORT_BUILD_VERSION));
+    DWIN_Draw_String(false, false, font8x16, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(SHORT_BUILD_VERSION) * MENU_CHR_W) / 2 + 20, 188, F(SHORT_BUILD_VERSION));
+    DWIN_Draw_String(false, false, font6x12, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(INFO_BUILD_STAMP) * 6) / 2 + 20, 207, F(INFO_BUILD_STAMP));
     if (Chinese == HMI_flag.language)
     {
       DWIN_Draw_String(false, false, font8x16, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(CORP_WEBSITE_C) * MENU_CHR_W) / 2 + 20, 268, F(CORP_WEBSITE_C));
@@ -5901,7 +5903,8 @@ void Draw_Info_Menu()
     DWIN_ICON_Show(HMI_flag.language, LANGUAGE_Contact, 66, 178);          // Contact us
     DWIN_ICON_Show(HMI_flag.language, LANGUAGE_Hardware_Version, 66, 247); // Contact us
     DWIN_Draw_String(false, false, font8x16, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(MACHINE_SIZE) * MENU_CHR_W) / 2 + 20, 90, F(MACHINE_SIZE));
-    DWIN_Draw_String(false, false, font8x16, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(SHORT_BUILD_VERSION) * MENU_CHR_W) / 2 + 20, 149, F(SHORT_BUILD_VERSION));
+    DWIN_Draw_String(false, false, font8x16, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(SHORT_BUILD_VERSION) * MENU_CHR_W) / 2 + 20, 139, F(SHORT_BUILD_VERSION));
+    DWIN_Draw_String(false, false, font6x12, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(INFO_BUILD_STAMP) * 6) / 2 + 20, 157, F(INFO_BUILD_STAMP));
     if (Chinese == HMI_flag.language)
     {
       DWIN_Draw_String(false, false, font8x16, Color_White, Color_Bg_Black, (DWIN_WIDTH - strlen(CORP_WEBSITE_C) * MENU_CHR_W) / 2 + 20, 215, F(CORP_WEBSITE_C));
@@ -5927,6 +5930,7 @@ void Draw_Info_Menu()
   DWIN_ICON_Show(ICON, ICON_Hardware_version, ICON_SIZE_X, 261);
   DWIN_Draw_Line(Line_Color, 16, MBASE(2) + 3 * 67, BLUELINE_X, 106 + 3 * 67);
 #endif
+  #undef INFO_BUILD_STAMP
 }
 
 void Draw_Print_File_Menu()
